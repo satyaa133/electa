@@ -767,8 +767,11 @@ app.get("/api/auth/google/url", (req, res) => {
       .json({ error: "Google Client ID not configured on server" });
   }
 
-  // Hardcode redirect URL to localhost:3000 to guarantee it matches Google Cloud Console whitelist (avoiding 127.0.0.1 or 5173 mismatches)
-  const redirectUri = `http://localhost:3000/api/auth/google/callback`;
+  // Dynamically set redirect URI based on the frontend origin so it works in production on Vercel
+  const redirectUri =
+    origin === "*"
+      ? `${req.protocol}://${req.get("host")}/api/auth/google/callback`
+      : `${origin.replace(/\/$/, "")}/api/auth/google/callback`;
   const state = Buffer.from(JSON.stringify({ origin })).toString("base64");
   const url = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=email profile&state=${state}`;
 
