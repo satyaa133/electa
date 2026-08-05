@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "crypto";
 import dotenv from "dotenv";
 dotenv.config({ path: ".env" });
 import bcrypt from "bcryptjs";
@@ -6,12 +7,11 @@ import axios from "axios";
 import { neon } from "@neondatabase/serverless";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { OriginValidator } from "./middleware/originValidator.js";
+import fs from "fs";
 
 const originConfig = {
   allowedOrigins: [
-    "http://localhost:3000",
     "http://localhost:5173",
-    "https://yourdomain.com",
   ],
   defaultOrigin: "http://localhost:5173",
 };
@@ -55,9 +55,12 @@ async function generateContentWithRetry(
     const apiKey = keyManager.getNextKey();
     if (!apiKey) throw new Error("No API keys available");
 
+    // Log rotation for visibility
+    const keyHash = crypto.createHash("sha256").update(apiKey).digest("hex").substring(0, 6);
+    console.log(`[Key Rotation] Using API Key (Hash: ${keyHash}) for attempt ${i + 1}`);
+
     try {
       const result = await genFunc(apiKey);
-      await result.response;
       return result;
     } catch (err: any) {
       lastError = err;
@@ -260,6 +263,10 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
       subCategory,
       refresh,
     } = req.body || {};
+    
+    if (history && history.length > 0) {
+      logger.info(`Excluding ${history.length} items: ${history.slice(0, 5).join(", ")}...`);
+    }
 
     // Filter preferences for current category context
     const genreWords = [
@@ -307,182 +314,240 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
         bookWords.some((w) => p.toLowerCase().includes(w)),
       );
 
-    let weather = "Clear";
+    // Compute time of day
     let timeOfDay = "Day";
-    const hour =
-      userHour !== undefined && userHour !== null
-        ? userHour
-        : new Date().getHours();
-
+    const hour = userHour !== undefined && userHour !== null ? userHour : new Date().getHours();
     if (hour >= 5 && hour < 12) timeOfDay = "Morning";
     else if (hour >= 12 && hour < 17) timeOfDay = "Afternoon";
     else if (hour >= 17 && hour < 21) timeOfDay = "Evening";
     else timeOfDay = "Late Night";
 
-    try {
-      const weatherRes = await axios.get(
-        `https://wttr.in/${encodeURIComponent(location || "London")}?format=%C`,
-        { timeout: 3000 },
-      );
-      weather = weatherRes.data || "Clear";
-    } catch (e) {}
-
-    // --- Cache Check ---
-    const cacheKey =
-      `rec:${category}:${subCategory || "all"}:${mood}:${location || "global"}`.toLowerCase();
+    // Check DB cache first
+    const cacheKey = `rec:${category}:${subCategory || "all"}:${mood}:${location || "global"}`.toLowerCase();
 
     if (!refresh) {
       try {
         const cached = await sql`
-                    SELECT data, context, created_at 
-                    FROM recommendations_cache 
-                    WHERE cache_key = ${cacheKey} 
-                    AND created_at > NOW() - INTERVAL '24 hours'
-                    LIMIT 1
-            `;
+          SELECT data, context, created_at
+          FROM recommendations_cache
+          WHERE cache_key = ${cacheKey}
+          AND created_at > NOW() - INTERVAL '24 hours'
+          LIMIT 1
+        `;
         if (cached.length > 0) {
-          const createdAt = new Date(cached[0].created_at);
-          const ageMs = Date.now() - createdAt.getTime();
+          const ageMs = Date.now() - new Date(cached[0].created_at).getTime();
           const ageHours = ageMs / (1000 * 60 * 60);
-
-          // Probabilistic bypass for freshness
-          let shouldBypass = false;
           const rand = Math.random();
-          if (ageHours > 1 && ageHours < 6 && rand < 0.2) shouldBypass = true;
-          else if (ageHours >= 6 && rand < 0.5) shouldBypass = true;
+          const shouldBypass =
+            (ageHours > 1 && ageHours < 6 && rand < 0.2) ||
+            (ageHours >= 6 && rand < 0.5);
 
           if (!shouldBypass) {
-            console.log(
-              `[Cache Hit] Serving recommendations for: ${cacheKey} (${Math.round(ageHours * 10) / 10}h old)`,
-            );
+            console.log(`[Cache Hit] ${cacheKey} (${Math.round(ageHours * 10) / 10}h old)`);
             return res.json({
               recommendations: JSON.parse(cached[0].data),
-              context: JSON.parse(
-                cached[0].context || '{"weather":"Clear","timeOfDay":"Day"}',
-              ),
+              context: JSON.parse(cached[0].context || '{"weather":"Clear","timeOfDay":"Day"}'),
               cached: true,
             });
-          } else {
-            console.log(
-              `[Cache Probabilistic Bypass] Refreshing data (${Math.round(ageHours * 10) / 10}h old) for: ${cacheKey}`,
-            );
           }
+          console.log(`[Cache Bypass] Probabilistic refresh (${Math.round(ageHours * 10) / 10}h old)`);
         }
       } catch (err) {
-        console.error("[Cache Error] Check failed:", err);
+        console.error("[Cache Error]", err);
       }
     } else {
-      console.log(`[Cache Manual Bypass] Force refresh for: ${cacheKey}`);
+      console.log(`[Cache Manual Bypass] ${cacheKey}`);
     }
-    // --- End Cache Check ---
 
+    // Fetch weather parallel to prompt building
+    const weatherPromise = axios
+      .get(`https://wttr.in/${encodeURIComponent(location || "London")}?format=%C`, { timeout: 2500 })
+      .then((r) => (r.data as string)?.trim() || "Clear")
+      .catch(() => "Clear");
+
+    // Build AI prompt
     let targetType = "items";
-    let specialRules = "";
+    let subCategoryInstruction = "";
+    let detailsFormat = "rating, year, tags[]";
 
     if (category === "movies" || category === "movie") {
-      targetType = "Movies";
-      specialRules =
-        "- Suggest popular or critically acclaimed films.\n- Include 'year' and 'rating' in details.";
+      if (subCategory === "hollywood") {
+        targetType = "Hollywood Movies";
+        subCategoryInstruction = [
+          "SUBCATEGORY LOCK: hollywood",
+          "• Suggest ONLY English-language films from the US, UK, Australia, or Canada.",
+          "• Absolutely NO Bollywood, NO Indian films, NO anime, NO foreign-language films.",
+          "• Focus on mainstream cinema, blockbusters, and critically acclaimed Western films.",
+        ].join("\n");
+      } else if (subCategory === "bollywood") {
+        targetType = "Bollywood Movies";
+        subCategoryInstruction = [
+          "SUBCATEGORY LOCK: bollywood",
+          "• Suggest ONLY Hindi/Indian films (Bollywood).",
+          "• Absolutely NO Hollywood films, NO anime, NO English-language films.",
+          "• Include both classic (1970s–2000s) and modern Bollywood films.",
+        ].join("\n");
+      } else if (subCategory === "anime") {
+        targetType = "Anime Movies";
+        subCategoryInstruction = [
+          "SUBCATEGORY LOCK: anime",
+          "• Suggest ONLY Japanese anime theatrical films (e.g., Studio Ghibli, Makoto Shinkai, etc.).",
+          "• Absolutely NO live-action, NO Bollywood, NO Hollywood films.",
+          "• Include both iconic classics and recent releases.",
+        ].join("\n");
+      } else if (subCategory === "documentary") {
+        targetType = "Documentary Films";
+        subCategoryInstruction = [
+          "SUBCATEGORY LOCK: documentary",
+          "• Suggest ONLY documentary films — no fiction, no drama, no anime.",
+          "• Cover a mix of topics (nature, crime, music, history, social issues) tuned to the mood.",
+          "• Include both streaming originals (Netflix, HBO) and theatrical documentaries.",
+        ].join("\n");
+      } else if (subCategory === "classics") {
+        targetType = "Classic Movies";
+        subCategoryInstruction = [
+          "SUBCATEGORY LOCK: classics",
+          "• Suggest ONLY classic/old films released before 1990.",
+          "• Include Hollywood golden age, world cinema classics, and iconic cult films.",
+          "• No films from 1990 onwards.",
+        ].join("\n");
+      } else {
+        targetType = "Movies";
+        subCategoryInstruction = [
+          "SUBCATEGORY: general movies",
+          "• Suggest a diverse mix — Bollywood, Hollywood, anime, world cinema, documentaries all welcome.",
+          "• Prioritise films that match the mood.",
+        ].join("\n");
+      }
+      detailsFormat = "rating, year, genre, tags[]";
+      subCategoryInstruction += `\n• Include 'year', 'genre', and 'rating' in the details object.`;
+
     } else if (category === "music") {
       targetType = "Albums/Artists";
-      specialRules =
-        "- Suggest specific albums or artists.\n- Include 'year' and 'genres' in details.";
+      subCategoryInstruction = "• Suggest specific albums or artists.\n• Include 'year' and 'genres' in details.";
     } else if (category === "books" || category === "book") {
       targetType = "Books";
-      specialRules =
-        "- Suggest specific book titles and authors.\n- Include 'year' and 'rating' in details.";
-    } else if (
-      category === "restaurants" ||
-      category === "food" ||
-      category === "restaurant"
-    ) {
-      targetType = subCategory
-        ? `${subCategory} Restaurants`
-        : "Restaurants (Physical Venues)";
-      specialRules = `- The 'title' MUST be the name of a PHYSICAL ESTABLISHMENT.\n- If it's Morning, suggest breakfast/coffee spots.\n- If Evening/Night, suggest bars/dinner venues.\n- If Raining/Stormy, suggest indoor dining.\n${subCategory === "lunch" || subCategory === "dinner" ? "- IMPORTANT: Suggest ONLY established restaurants. NO small cafes, bistros, or coffee shops." : ""}`;
+      subCategoryInstruction = "• Suggest specific book titles and authors.\n• Include 'year' and 'rating' in details.";
+    } else if (category === "restaurants" || category === "food" || category === "restaurant") {
+      targetType = subCategory ? `${subCategory} Restaurants` : "Restaurants (Physical Venues)";
+      subCategoryInstruction = [
+        `• The 'title' MUST be the name of a PHYSICAL ESTABLISHMENT near ${location || "the user's location"}.`,
+        subCategory === "breakfast" ? "• Focus on cafes and breakfast spots." : "",
+        subCategory === "lunch" ? "• Focus on casual lunch-friendly restaurants." : "",
+        subCategory === "dinner" ? "• Focus on dinner restaurants, avoid fast food." : "",
+        subCategory === "dessert" ? "• Focus on dessert parlours, bakeries, ice cream shops." : "",
+        subCategory === "snacks" ? "• Focus on snack bars, food stalls, quick bites." : "",
+      ].filter(Boolean).join("\n");
     } else if (category === "games" || category === "game") {
       targetType = "Video Games";
-      specialRules =
-        "- Suggest modern or classic video games.\n- Include 'platform' and 'rating' in details.";
+      subCategoryInstruction = "• Suggest modern or classic video games.\n• Include 'platform' and 'rating' in details.";
     }
+
+    const systemInstruction = [
+      `You are Electa, a precise recommendation engine. Your sole task is to recommend ${targetType}.`,
+      "",
+      subCategoryInstruction,
+      "",
+      "GLOBAL RULES:",
+      `• Mood: ${mood}. Every recommendation MUST suit this mood.`,
+      `• NEVER suggest any of these already-seen items: ${(history || []).join(", ") || "none"}.`,
+      "• Return ONLY a raw JSON array — no markdown, no explanation, no extra text.",
+    ].join("\n");
+
+    // Resolve weather — it has been fetching in the background since cache miss
+    const weather = await weatherPromise;
 
     const prompt = `
-            Recommend 12 ${targetType} based on:
-            Mood: ${mood}, Location: ${location || "Unknown City"}, Time: ${timeOfDay}, Weather: ${weather}
-            Preferences: ${(filteredPrefs || []).join(", ")}
-            
-            RULES:
-            ${specialRules}
-            - CRITICAL: Every single recommendation MUST be a ${targetType}. 
-            - DO NOT suggest Restaurants if the category is Movies, Music, Books, or Games.
-            - DO NOT suggest Movies if the category is Restaurants, Music, Books, or Games.
-            - Format: Raw JSON array of 12 objects with: id, title, description, category (set to '${category}'), reason, details (rating, year, address, tags[], link).
-            - NO markdown, NO extra text.
-        `;
-    let systemInstruction = "You are Electa, a precise recommendation engine.";
-    if (category === "movies") {
-      systemInstruction =
-        "You are Electa's Movie Expert. Suggest ONLY films. NEVER suggest restaurants, books, or music. Include year and rating.";
-    } else if (category === "restaurants" || category === "food") {
-      systemInstruction =
-        "You are Electa's Food Guide. Suggest ONLY physical restaurants and venues. NEVER suggest movies or music.";
-    } else if (category === "music") {
-      systemInstruction =
-        "You are Electa's Music Guru. Suggest ONLY albums or artists. NEVER suggest restaurants or movies.";
-    }
+Recommend exactly 9 ${targetType} that match mood: "${mood}".
+
+Context:
+- Subcategory: ${subCategory || "general"}
+- Time of Day: ${timeOfDay}
+- Weather: ${weather}
+- User preferences: ${filteredPrefs.join(", ") || "none"}
+
+STRICT REQUIREMENT: Every single item MUST be a ${targetType}. No exceptions.
+
+Return a JSON array of exactly 9 objects. Each object must have:
+{
+  "id": "unique-slug",
+  "title": "Item title",
+  "description": "2-3 sentence description",
+  "category": "${category}",
+  "reason": "1 sentence explaining why this suits mood: ${mood}",
+  "details": { ${detailsFormat} }
+}
+`;
 
     const result = await generateContentWithRetry(async (key) => {
-      const genAI = new GoogleGenerativeAI(key);
-      const modelInstance = genAI.getGenerativeModel({
-        model: "gemini-flash-latest",
-        systemInstruction: systemInstruction,
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${key}`;
+      const payload = {
+        contents: [{ parts: [{ text: prompt }] }],
+        systemInstruction: { parts: [{ text: systemInstruction }] },
         generationConfig: {
           responseMimeType: "application/json",
-          temperature: 0.7,
+          temperature: 0.9,
         },
+      };
+
+      const res = await axios.post(url, payload, { timeout: 30000 }).catch((err) => {
+        const msg = err.response?.data?.error?.message || err.message;
+        console.error("!!! AXIOS GEMINI ERROR !!!", msg);
+        throw new Error(msg);
       });
-      return await modelInstance.generateContent(prompt);
+
+      const text = res.data.candidates[0].content.parts[0].text;
+      let recs;
+      try {
+        const cleanedText = text.trim().replace(/^```json\n?/, "").replace(/\n?```$/, "");
+        recs = JSON.parse(cleanedText.match(/\[\s*\{[\s\S]*\}\s*\]/)?.[0] || cleanedText);
+      } catch (e) {
+        throw new Error("Invalid JSON from AI");
+      }
+
+      const normalize = (t: string) => (t || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+      const forbidden = new Set((history || []).map((t: string) => normalize(t)));
+
+      // Filter locally instead of retrying
+      if (Array.isArray(recs)) {
+        recs = recs.filter((r: any) => !forbidden.has(normalize(r.title)));
+      }
+
+      return { data: recs };
     });
 
-    const response = await result.response;
-    const text = response.text();
-    let recommendations = JSON.parse(
-      text.match(/\[\s*\{[\s\S]*\}\s*\]/)?.[0] || text,
-    );
+    let recommendations = result.data;
 
     if (Array.isArray(recommendations)) {
       recommendations = recommendations.map((r: any, idx: number) => {
         const slug = r.title
           ? r.title.toLowerCase().replace(/[^a-z0-9]+/g, "-")
           : "rec";
-        return { ...r, id: `${category}-${slug}-${idx}` }; // idx added for uniqueness within a single response
+        return { ...r, id: `${category}-${slug}-${idx}` };
       });
     }
 
-    // --- Cache Store ---
-    try {
-      await sql`
-                INSERT INTO recommendations_cache (cache_key, data, context)
-                VALUES (${cacheKey}, ${JSON.stringify(recommendations)}, ${JSON.stringify({ weather, timeOfDay })})
-                ON CONFLICT (cache_key) 
-                DO UPDATE SET 
-                    data = EXCLUDED.data, 
-                    context = EXCLUDED.context, 
-                    created_at = CURRENT_TIMESTAMP
-            `;
-      console.log(`[Cache Store] Recommendations saved for: ${cacheKey}`);
-    } catch (err) {
-      console.error("[Cache Error] Store failed:", err);
-    }
-    // --- End Cache Store ---
+    // Fire-and-forget cache write — don't block the HTTP response
+    sql`
+      INSERT INTO recommendations_cache (cache_key, data, context)
+      VALUES (${cacheKey}, ${JSON.stringify(recommendations)}, ${JSON.stringify({ weather, timeOfDay })})
+      ON CONFLICT (cache_key)
+      DO UPDATE SET
+        data = EXCLUDED.data,
+        context = EXCLUDED.context,
+        created_at = CURRENT_TIMESTAMP
+    `
+      .then(() => console.log(`[Cache Store] ${cacheKey}`))
+      .catch((err: Error) => console.error("[Cache Error] Store failed:", err));
 
     res.json({
       recommendations: Array.isArray(recommendations) ? recommendations : [],
       context: { weather, timeOfDay },
     });
   } catch (err: any) {
-    logger.error("Rec API error", { error: err.message });
-    res.status(err.status || 500).json({ error: "Gemini API failure" });
+    console.error("!!! CRITICAL API ERROR !!!", err.message || err);
+    logger.error("Rec API error", { error: err.message, stack: err.stack, status: err.status });
+    res.status(500).json({ error: err.message || "Gemini API failure" });
   }
 });
 
@@ -689,7 +754,7 @@ app.post(
   },
 );
 
-// OAuth credentials will be read inside handlers
+// OAuth credentials 
 
 app.get("/api/auth/google/url", (req, res) => {
   const origin = (req.query.origin as string) || "*";
@@ -702,238 +767,89 @@ app.get("/api/auth/google/url", (req, res) => {
       .json({ error: "Google Client ID not configured on server" });
   }
 
-  const redirectUri =
-    origin === "*"
-      ? `${req.protocol}://${req.get("host")}/api/auth/google/callback`
-      : `${origin.replace(/\/$/, "")}/api/auth/google/callback`;
+  // Hardcode redirect URL to localhost:3000 to guarantee it matches Google Cloud Console whitelist (avoiding 127.0.0.1 or 5173 mismatches)
+  const redirectUri = `http://localhost:3000/api/auth/google/callback`;
   const state = Buffer.from(JSON.stringify({ origin })).toString("base64");
   const url = `https://accounts.google.com/o/oauth2/v2/auth?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=email profile&state=${state}`;
 
   res.json({ url });
 });
 
+async function handleOAuthSuccess(res: any, email: string, name: string, picture: string, origin: string, providerName: string) {
+  // Upsert in a single round-trip: insert if new, do nothing if existing, return row either way
+  const upserted = await sql`
+    INSERT INTO users (email, password, name, bio, profile_photo)
+    VALUES (${email}, 'oauth-user', ${name}, ${`Logged in with ${providerName}.`}, ${picture})
+    ON CONFLICT (email) DO UPDATE SET
+      name = EXCLUDED.name,
+      profile_photo = CASE WHEN users.profile_photo = '' THEN EXCLUDED.profile_photo ELSE users.profile_photo END
+    RETURNING *
+  `;
+  const userRecord = upserted[0];
+  const tokens = sessionManager.createSessionTokens(userRecord.id, userRecord.email);
+  res.cookie("accessToken", tokens.accessToken, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", maxAge: 15 * 60 * 1000, path: "/" });
+  const user = { email: userRecord.email, name: userRecord.name, bio: userRecord.bio, profile_photo: userRecord.profile_photo || "", preferences: JSON.parse(userRecord.preferences), bookmarks: JSON.parse(userRecord.bookmarks || "[]"), location: userRecord.location || "", activities: JSON.parse(userRecord.activities || "[]") };
+  res.send(`<script>window.opener.postMessage({ type: 'OAUTH_SUCCESS', user: ${JSON.stringify(user).replace(/</g, "\\u003c")} }, "${origin}");window.close();</script>`);
+}
+
 app.get("/api/auth/google/callback", async (req, res) => {
-  const code = req.query.code as string;
-  const error = req.query.error as string;
-  const state = req.query.state as string;
+  const { code, error, state } = req.query as { code: string, error: string, state: string };
   let origin = originConfig.defaultOrigin;
-  try {
-    if (state)
-      origin = originValidator.sanitize(
-        JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin,
-      );
-  } catch (e) {}
+  try { if (state) origin = originValidator.sanitize(JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin); } catch (e) {}
+  if (error) return res.send(`<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`);
 
-  if (error) {
-    return res.send(
-      `<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`,
-    );
-  }
-
-  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
-
-  const redirectUri =
-    origin === "*"
-      ? `${req.protocol}://${req.get("host")}/api/auth/google/callback`
-      : `${origin.replace(/\/$/, "")}/api/auth/google/callback`;
-
+  const redirectUri = origin === "*" ? `${req.protocol}://${req.get("host")}/api/auth/google/callback` : `${origin.replace(/\/$/, "")}/api/auth/google/callback`;
   try {
     const tokenRes = await axios.post(
       "https://oauth2.googleapis.com/token",
-      {
-        client_id: clientId,
-        client_secret: clientSecret,
-        code,
-        grant_type: "authorization_code",
-        redirect_uri: redirectUri,
-      },
-      {
-        headers: { "User-Agent": "node.js" },
-      },
+      { client_id: process.env.GOOGLE_CLIENT_ID?.trim(), client_secret: process.env.GOOGLE_CLIENT_SECRET?.trim(), code, grant_type: "authorization_code", redirect_uri: redirectUri },
+      { headers: { "User-Agent": "node.js" }, timeout: 8000 },
     );
-    const access_token = tokenRes.data.access_token;
-    if (!access_token) throw new Error("No access token received from Google");
-
-    const userRes = await axios.get(
-      "https://www.googleapis.com/oauth2/v2/userinfo",
-      {
-        headers: {
-          Authorization: `Bearer ${access_token}`,
-          "User-Agent": "node.js",
-        },
-      },
-    );
-    const { email, name, picture } = userRes.data;
-
-    if (!email) throw new Error("No email received from Google");
-
-    let rows = await sql`SELECT * FROM users WHERE email = ${email}`;
-    if (rows.length === 0) {
-      await sql`INSERT INTO users (email, password, name, bio, profile_photo) VALUES (${email}, 'oauth-user', ${name || "Google User"}, 'Logged in with Google.', ${picture || ""})`;
-      rows = await sql`SELECT * FROM users WHERE email = ${email}`;
-    }
-
-    const userRecord = rows[0];
-    
-    const tokens = sessionManager.createSessionTokens(userRecord.id, userRecord.email);
-    res.cookie("accessToken", tokens.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: 15 * 60 * 1000,
-      path: "/",
+    if (!tokenRes.data.access_token) throw new Error("No access token received from Google");
+    const userRes = await axios.get("https://www.googleapis.com/oauth2/v2/userinfo", {
+      headers: { Authorization: `Bearer ${tokenRes.data.access_token}`, "User-Agent": "node.js" },
+      timeout: 8000,
     });
-    const user = {
-      email: userRecord.email,
-      name: userRecord.name,
-      bio: userRecord.bio,
-      profile_photo: userRecord.profile_photo || "",
-      preferences: JSON.parse(userRecord.preferences),
-      bookmarks: JSON.parse(userRecord.bookmarks || "[]"),
-      location: userRecord.location || "",
-      activities: JSON.parse(userRecord.activities || "[]"),
-    };
-    const safeUser = JSON.stringify(user).replace(/</g, "\\u003c");
-    res.send(
-      `<script>window.opener.postMessage({ type: 'OAUTH_SUCCESS', user: ${safeUser} }, "${origin}");window.close();</script>`,
-    );
+    if (!userRes.data.email) throw new Error("No email received from Google");
+    await handleOAuthSuccess(res, userRes.data.email, userRes.data.name || "Google User", userRes.data.picture || "", origin, "Google");
   } catch (err: any) {
-    logger.error("Google OAuth Error", {
-      error: err.response?.data || err.message,
-    });
-    res.send(
-      `<script>window.opener.postMessage({ type: 'OAUTH_ERROR', error: "Google Authentication Failed" }, "${origin}");window.close();</script>`,
-    );
+    logger.error("Google OAuth Error", { error: err.response?.data || err.message });
+    res.send(`<script>window.opener.postMessage({ type: 'OAUTH_ERROR', error: "Google Authentication Failed" }, "${origin}");window.close();</script>`);
   }
 });
 
 app.get("/api/auth/github/url", (req, res) => {
   const origin = (req.query.origin as string) || "*";
-  const clientId = process.env.GITHUB_CLIENT_ID?.trim();
-
-  if (!clientId) {
-    logger.error("[Auth] GITHUB_CLIENT_ID is missing in environment");
-    return res
-      .status(500)
-      .json({ error: "GitHub Client ID not configured on server" });
-  }
-
-  const redirectUri =
-    origin === "*"
-      ? `${req.protocol}://${req.get("host")}/api/auth/github/callback`
-      : `${origin.replace(/\/$/, "")}/api/auth/github/callback`;
-  const state = Buffer.from(JSON.stringify({ origin })).toString("base64");
-  const url = `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=user:email&state=${state}`;
-
-  res.json({ url });
+  if (!process.env.GITHUB_CLIENT_ID?.trim()) return res.status(500).json({ error: "GitHub Client ID not configured" });
+  const redirectUri = origin === "*" ? `${req.protocol}://${req.get("host")}/api/auth/github/callback` : `${origin.replace(/\/$/, "")}/api/auth/github/callback`;
+  res.json({ url: `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID?.trim()}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=user:email&state=${Buffer.from(JSON.stringify({ origin })).toString("base64")}` });
 });
 
 app.get("/api/auth/github/callback", async (req, res) => {
-  const code = req.query.code as string;
-  const error = req.query.error as string;
-  const state = req.query.state as string;
+  const { code, error, state } = req.query as { code: string, error: string, state: string };
   let origin = originConfig.defaultOrigin;
-  try {
-    if (state)
-      origin = originValidator.sanitize(
-        JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin,
-      );
-  } catch (e) {}
-
-  if (error) {
-    return res.send(
-      `<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`,
-    );
-  }
-
-  const clientId = process.env.GITHUB_CLIENT_ID?.trim();
-  const clientSecret = process.env.GITHUB_CLIENT_SECRET?.trim();
+  try { if (state) origin = originValidator.sanitize(JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin); } catch (e) {}
+  if (error) return res.send(`<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`);
 
   try {
     const tokenRes = await axios.post(
       "https://github.com/login/oauth/access_token",
-      {
-        client_id: clientId,
-        client_secret: clientSecret,
-        code,
-      },
-      {
-        headers: {
-          Accept: "application/json",
-          "User-Agent": "node.js",
-        },
-      },
+      { client_id: process.env.GITHUB_CLIENT_ID?.trim(), client_secret: process.env.GITHUB_CLIENT_SECRET?.trim(), code },
+      { headers: { Accept: "application/json", "User-Agent": "node.js" }, timeout: 8000 },
     );
-
-    const access_token = tokenRes.data.access_token;
-    if (!access_token) {
-      throw new Error(
-        tokenRes.data.error_description ||
-          tokenRes.data.error ||
-          "No access token received from GitHub",
-      );
-    }
-
-    const userRes = await axios.get("https://api.github.com/user", {
-      headers: {
-        Authorization: `Bearer ${access_token}`,
-        "User-Agent": "node.js",
-      },
-    });
-    const emailRes = await axios.get("https://api.github.com/user/emails", {
-      headers: {
-        Authorization: `Bearer ${access_token}`,
-        "User-Agent": "node.js",
-      },
-    });
-
-    const primaryEmail =
-      emailRes.data.find((e: any) => e.primary)?.email ||
-      emailRes.data[0]?.email;
-    const name = userRes.data.name || userRes.data.login || "GitHub User";
-    const avatar = userRes.data.avatar_url || "";
-
-    if (!primaryEmail)
-      throw new Error("No GitHub email found associated with this account");
-
-    let rows = await sql`SELECT * FROM users WHERE email = ${primaryEmail}`;
-    if (rows.length === 0) {
-      await sql`INSERT INTO users (email, password, name, bio, profile_photo) VALUES (${primaryEmail}, 'oauth-user', ${name}, 'Logged in with GitHub.', ${avatar})`;
-      rows = await sql`SELECT * FROM users WHERE email = ${primaryEmail}`;
-    }
-
-    const userRecord = rows[0];
-
-    const tokens = sessionManager.createSessionTokens(userRecord.id, userRecord.email);
-    res.cookie("accessToken", tokens.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "strict",
-      maxAge: 15 * 60 * 1000,
-      path: "/",
-    });
-    const user = {
-      email: userRecord.email,
-      name: userRecord.name,
-      bio: userRecord.bio,
-      profile_photo: userRecord.profile_photo || "",
-      preferences: JSON.parse(userRecord.preferences),
-      bookmarks: JSON.parse(userRecord.bookmarks || "[]"),
-      location: userRecord.location || "",
-      activities: JSON.parse(userRecord.activities || "[]"),
-    };
-    const safeUser = JSON.stringify(user).replace(/</g, "\\u003c");
-    res.send(
-      `<script>window.opener.postMessage({ type: 'OAUTH_SUCCESS', user: ${safeUser} }, "${origin}");window.close();</script>`,
-    );
+    if (!tokenRes.data.access_token) throw new Error(tokenRes.data.error_description || "No access token");
+    // Fetch user profile and emails in parallel — both only need the access token
+    const authHeaders = { Authorization: `Bearer ${tokenRes.data.access_token}`, "User-Agent": "node.js" };
+    const [userRes, emailRes] = await Promise.all([
+      axios.get("https://api.github.com/user", { headers: authHeaders, timeout: 8000 }),
+      axios.get("https://api.github.com/user/emails", { headers: authHeaders, timeout: 8000 }),
+    ]);
+    const primaryEmail = emailRes.data.find((e: any) => e.primary)?.email || emailRes.data[0]?.email;
+    if (!primaryEmail) throw new Error("No GitHub email found");
+    await handleOAuthSuccess(res, primaryEmail, userRes.data.name || userRes.data.login || "GitHub User", userRes.data.avatar_url || "", origin, "GitHub");
   } catch (err: any) {
-    logger.error("GitHub OAuth Error", {
-      error: err.response?.data || err.message,
-    });
-    res.send(
-      `<script>window.opener.postMessage({ type: 'OAUTH_ERROR', error: "GitHub Authentication Failed" }, "${origin}");window.close();</script>`,
-    );
+    logger.error("GitHub OAuth Error", { error: err.response?.data || err.message });
+    res.send(`<script>window.opener.postMessage({ type: 'OAUTH_ERROR', error: "GitHub Authentication Failed" }, "${origin}");window.close();</script>`);
   }
 });
 

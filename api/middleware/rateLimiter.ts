@@ -2,8 +2,8 @@ import rateLimit from "express-rate-limit";
 
 // General API rate limiter
 export const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // 100 requests per window
+  windowMs: 1 * 60 * 1000, // 1 minute
+  max: 1000, // 1000 requests per window (Generous for dev)
   message: { error: "Too many requests, please try again later" },
   standardHeaders: true,
   legacyHeaders: false,
@@ -15,7 +15,7 @@ export const apiLimiter = rateLimit({
 // Strict rate limiter for authentication
 export const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 10, // 10 attempts per window
+  max: 100, // 100 attempts per window
   skipSuccessfulRequests: true,
   message: { error: "Too many login attempts, please try again later" },
 });
@@ -23,6 +23,6 @@ export const authLimiter = rateLimit({
 // Rate limiter for API with external calls (Gemini)
 export const geminiLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
-  max: 15, // 15 calls per minute
+  max: 100, // 100 calls per minute
   message: { error: "API rate limit exceeded" },
 });

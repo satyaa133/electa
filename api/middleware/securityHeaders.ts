@@ -1,7 +1,20 @@
 import helmet from "helmet";
 
 export function setupSecurityHeaders(app: any) {
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'"], // Needed for OAuth callback script
+          styleSrc: ["'self'", "'unsafe-inline'"],
+          imgSrc: ["'self'", "data:", "https:"],
+          connectSrc: ["'self'", "https:"],
+        },
+      },
+      crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+    })
+  );
 
   app.use((req, res, next) => {
     // Prevent clickjacking
