@@ -798,7 +798,10 @@ app.get("/api/auth/google/callback", async (req, res) => {
   try { if (state) origin = originValidator.sanitize(JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin); } catch (e) {}
   if (error) return res.send(`<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`);
 
-  const redirectUri = origin === "*" ? `${req.protocol}://${req.get("host")}/api/auth/google/callback` : `${origin.replace(/\/$/, "")}/api/auth/google/callback`;
+  // NOTE: Google requires the redirect_uri used in the token request to MATCH EXACTLY the one used in the auth request!
+  const redirectUri = process.env.NODE_ENV === "production" || origin.includes("electa-pi.vercel.app")
+    ? "https://electa-pi.vercel.app/api/auth/google/callback"
+    : "http://localhost:3000/api/auth/google/callback";
   try {
     const tokenRes = await axios.post(
       "https://oauth2.googleapis.com/token",
