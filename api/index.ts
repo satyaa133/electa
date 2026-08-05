@@ -765,6 +765,8 @@ app.get("/api/auth/google/url", (req, res) => {
     return res
       .status(500)
       .json({ error: "Google Client ID not configured on server" });
+  }
+
   // Strictly hardcode the callback URLs to prevent any Vercel proxy/origin mismatches
   const redirectUri = process.env.NODE_ENV === "production" || origin.includes("electa-pi.vercel.app")
     ? "https://electa-pi.vercel.app/api/auth/google/callback"
