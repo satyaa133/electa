@@ -759,6 +759,7 @@ export default function App() {
           onRecClick={setSelectedRec}
           onFeedback={handleFeedback}
           onAsk={handleAsk}
+          onRetry={() => handleFetchRecommendations(true)}
         />
       </motion.main>
 

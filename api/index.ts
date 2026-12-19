@@ -335,6 +335,7 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
   } = req.body || {};
 
   const cleanVibe = typeof customVibe === "string" ? customVibe.trim().slice(0, 80) : "";
+  const vibeKey = cleanVibe ? `:${cleanVibe.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : "";
 
   try {
     
@@ -399,7 +400,6 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
     // Check DB cache first (location only matters for food/restaurants)
     const isFoodCategory = category === "restaurants" || category === "food" || category === "restaurant";
     const cacheLocation = isFoodCategory ? (location || "global") : "global";
-    const vibeKey = cleanVibe ? `:${cleanVibe.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : "";
     const cacheKey = `rec:${category}:${subCategory || "all"}:${mood}${vibeKey}:${cacheLocation}`.toLowerCase();
 
     if (!refresh) {
@@ -639,13 +639,21 @@ Return a JSON array of exactly 6 objects. Each object must have:
     // Fallback: try to serve stale cached data rather than showing an error
     try {
       const isFoodCategory = category === "restaurants" || category === "food" || category === "restaurant";
-      const exactKey = `rec:${category}:${subCategory || "all"}:${mood}:${isFoodCategory ? (location || "global") : "global"}`.toLowerCase();
-      const globalKey = `rec:${category}:${subCategory || "all"}:${mood}:global`.toLowerCase();
+      const exactKey = `rec:${category}:${subCategory || "all"}:${mood}${vibeKey}:${isFoodCategory ? (location || "global") : "global"}`.toLowerCase();
+      const baseKey = `rec:${category}:${subCategory || "all"}:${mood}:global`.toLowerCase();
+      const broadPattern = `rec:${category}:%:${mood}:%`.toLowerCase();
       const stale = await sql`
         SELECT data, context, created_at
         FROM recommendations_cache
-        WHERE cache_key IN (${exactKey}, ${globalKey})
-        ORDER BY CASE WHEN cache_key = ${exactKey} THEN 0 ELSE 1 END, created_at DESC
+        WHERE cache_key IN (${exactKey}, ${baseKey})
+           OR cache_key LIKE ${broadPattern}
+        ORDER BY
+          CASE
+            WHEN cache_key = ${exactKey} THEN 0
+            WHEN cache_key = ${baseKey} THEN 1
+            ELSE 2
+          END,
+          created_at DESC
         LIMIT 1
       `;
       if (stale.length > 0) {

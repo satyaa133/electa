@@ -18,6 +18,7 @@ interface RecommendationsGridProps {
   onRecClick: (rec: Recommendation) => void;
   onFeedback: (id: string, type: "like" | "dislike" | "save") => void;
   onAsk: (rec: Recommendation) => void;
+  onRetry?: () => void;
 }
 
 const RecommendationsGrid = ({
@@ -31,6 +32,7 @@ const RecommendationsGrid = ({
   onRecClick,
   onFeedback,
   onAsk,
+  onRetry,
 }: RecommendationsGridProps) => {
   return (
     <section className="relative min-h-[400px]">
@@ -111,6 +113,14 @@ const RecommendationsGrid = ({
                   We're sorry, but we couldn't fetch your recommendations right
                   now. Please try again later.
                 </p>
+                {onRetry && (
+                  <button
+                    onClick={onRetry}
+                    className="mt-5 px-5 py-2 rounded-full text-xs font-semibold bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 transition-all"
+                  >
+                    Try Again
+                  </button>
+                )}
               </motion.div>
             )
           ) : (
