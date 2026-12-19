@@ -17,17 +17,12 @@ const CategorySection = ({
 }: CategorySectionProps) => {
   return (
     <motion.section
-      initial={{ opacity: 0, y: 20 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}
-      className="mb-10"
+      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: 0.05 }}
+      className="mb-8"
     >
-      <div className="mb-4">
-        <h3 className="text-lg md:text-xl font-bold text-zinc-900 dark:text-white">
-          Select a Category
-        </h3>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="inline-flex flex-wrap items-center gap-1.5 p-1.5 bg-white/50 dark:bg-zinc-900/50 backdrop-blur-xl border border-zinc-200/60 dark:border-zinc-800/70 rounded-2xl shadow-sm">
         {CATEGORIES.map((cat) => (
           <button
             key={cat.id}
@@ -36,13 +31,13 @@ const CategorySection = ({
               onSubCategoryChange(null);
             }}
             className={cn(
-              "flex items-center gap-2 px-4 py-2 md:px-6 md:py-3 rounded-2xl text-xs md:text-sm font-bold transition-all",
+              "flex items-center gap-2 px-4 py-2 rounded-xl text-xs md:text-sm font-semibold transition-all",
               category === cat.id
-                ? "bg-rose-500/20 backdrop-blur-xl text-rose-600 dark:text-rose-400 border border-rose-500/30 shadow-xl shadow-rose-500/10"
-                : "bg-white/30 dark:bg-zinc-800/30 backdrop-blur-md text-zinc-500 dark:text-zinc-400 border border-white/10 dark:border-zinc-700/20 hover:bg-white/50 dark:hover:bg-zinc-800/50",
+                ? "bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 shadow-sm"
+                : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-zinc-800/60",
             )}
           >
-            <cat.icon size={16} />
+            <cat.icon size={15} />
             {cat.label}
           </button>
         ))}
@@ -54,7 +49,7 @@ const CategorySection = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="mt-6 flex flex-wrap items-center gap-3"
+            className="mt-3 flex flex-wrap items-center gap-2"
           >
             {(category === "movies"
               ? MOVIE_SUBCATEGORIES
@@ -66,10 +61,10 @@ const CategorySection = ({
                   onSubCategoryChange(subCategory === sub.id ? null : sub.id)
                 }
                 className={cn(
-                  "px-4 py-2 rounded-xl text-xs font-bold transition-all border",
+                  "px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all border",
                   subCategory === sub.id
-                    ? "bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-200 dark:shadow-emerald-900/10"
-                    : "bg-zinc-50 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 border-zinc-100 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-700",
+                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                    : "bg-white/40 dark:bg-zinc-900/40 text-zinc-500 dark:text-zinc-400 border-zinc-200/60 dark:border-zinc-800/60 hover:bg-white/70 dark:hover:bg-zinc-800/60",
                 )}
               >
                 {sub.label}

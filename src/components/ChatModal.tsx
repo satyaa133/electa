@@ -63,7 +63,7 @@ const ChatModal = ({
               <div className="grid grid-cols-1 gap-2">
                 {(
                   SAMPLE_QUESTIONS[
-                    chatTarget?.category.toLowerCase() || "default"
+                    (chatTarget?.category || "default").toLowerCase()
                   ] || SAMPLE_QUESTIONS.default
                 ).map((q, idx) => (
                   <button

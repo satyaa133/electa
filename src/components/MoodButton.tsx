@@ -16,18 +16,18 @@ interface MoodButtonProps {
 
 const MoodButton = ({ mood, isActive, onClick }: MoodButtonProps) => (
   <motion.button
-    whileHover={{ scale: 1.05 }}
-    whileTap={{ scale: 0.95 }}
+    whileHover={{ y: -1 }}
+    whileTap={{ scale: 0.96 }}
     onClick={onClick}
     className={cn(
-      "flex flex-col items-center justify-center p-4 rounded-2xl border transition-all backdrop-blur-sm",
+      "flex items-center gap-2 px-4 py-2.5 rounded-full border text-xs md:text-sm font-semibold transition-all backdrop-blur-sm",
       isActive
-        ? cn(mood.color, "shadow-lg shadow-rose-500/10")
-        : "bg-white/30 dark:bg-zinc-800/30 border-white/10 dark:border-zinc-700/20 text-zinc-400 dark:text-zinc-500 hover:bg-white/50 dark:hover:bg-zinc-800/50",
+        ? "bg-rose-500 text-white border-rose-500 shadow-md shadow-rose-500/20"
+        : "bg-white/60 dark:bg-zinc-800/50 border-zinc-200/70 dark:border-zinc-700/50 text-zinc-600 dark:text-zinc-300 hover:bg-white dark:hover:bg-zinc-800 hover:border-zinc-300 dark:hover:border-zinc-600",
     )}
   >
-    <mood.icon size={32} className="mb-2" />
-    <span className="text-sm font-bold">{mood.label}</span>
+    <mood.icon size={16} />
+    <span>{mood.label}</span>
   </motion.button>
 );
 

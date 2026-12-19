@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { Heart, ThumbsDown, Bookmark, Sparkles, Star, MessageSquare } from "lucide-react";
+import { Heart, ThumbsDown, Bookmark, Star, MessageSquare } from "lucide-react";
 import { cn } from "../lib/utils";
 import type { Recommendation } from "../services/gemini";
 
@@ -56,12 +56,9 @@ const RecCard = ({
         <p className="text-zinc-500 dark:text-zinc-400 text-sm line-clamp-2 mb-4">
           {rec.description || "No description available."}
         </p>
-        <div className="p-3 bg-white/20 dark:bg-zinc-900/40 rounded-xl mb-6 border border-white/10 dark:border-zinc-800/50 backdrop-blur-sm">
-          <div className="flex items-center gap-2 text-[10px] font-bold text-zinc-400 dark:text-zinc-300 uppercase tracking-widest mb-1">
-            <Sparkles size={12} className="text-rose-500" /> AI Reasoning
-          </div>
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 italic leading-relaxed">
-            "{rec.reason || "AI selected this for your current vibe."}"
+        <div className="border-l-2 border-rose-400/70 pl-3 py-0.5 mb-5">
+          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed line-clamp-2">
+            {rec.reason || "Selected for your current vibe."}
           </p>
         </div>
 

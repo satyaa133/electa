@@ -421,16 +421,21 @@ export default function App() {
   };
 
   const handleSendMessage = async () => {
-    if (!chatInput.trim() || !chatTarget) return;
-    const userMsg = { role: "user" as const, content: chatInput };
+    const questionText = chatInput.trim();
+    if (!questionText || !chatTarget || isChatLoading) return;
+    const userMsg = { role: "user" as const, content: questionText };
     setChatMessages((prev) => [...prev, userMsg]);
     setChatInput("");
     setIsChatLoading(true);
     try {
-      const answer = await askFollowUp(chatTarget, chatInput, chatMessages);
+      const answer = await askFollowUp(chatTarget, questionText, chatMessages);
       setChatMessages((prev) => [...prev, { role: "assistant" as const, content: answer }]);
-    } catch {
-      setChatMessages((prev) => [...prev, { role: "assistant" as const, content: "Sorry, Electa encountered an issue. Please try again." }]);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "";
+      const fallback = msg.includes("429")
+        ? "API rate limit reached — please wait a moment and try again."
+        : "Sorry, Electa encountered an issue. Please try again.";
+      setChatMessages((prev) => [...prev, { role: "assistant" as const, content: fallback }]);
     } finally {
       setIsChatLoading(false);
     }
@@ -696,7 +701,7 @@ export default function App() {
   // Render: Main App
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] dark:bg-zinc-950 text-zinc-900 dark:text-white font-sans overflow-x-hidden relative">
+    <div className="min-h-screen bg-[#FAFAFC] dark:bg-[#07060B] text-zinc-900 dark:text-white font-sans overflow-x-hidden relative">
       <AppBackground />
 
       <AppHeader
