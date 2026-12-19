@@ -30,7 +30,7 @@ const AppHeader = ({
   onLogoClick,
 }: AppHeaderProps) => {
   return (
-    <header className="sticky top-0 z-30 px-4 md:px-8 py-3 bg-[#FAFAFC]/60 dark:bg-[#07060B]/60 backdrop-blur-xl border-b border-zinc-200/40 dark:border-white/5 transition-all">
+    <header className="sticky top-0 z-30 px-4 md:px-8 py-3 bg-[#FAFAFC]/60 dark:bg-[#030206]/75 backdrop-blur-xl border-b border-zinc-200/40 dark:border-white/5 transition-all">
       <motion.div
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}

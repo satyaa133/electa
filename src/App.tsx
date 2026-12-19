@@ -701,7 +701,7 @@ export default function App() {
   // Render: Main App
 
   return (
-    <div className="min-h-screen bg-[#FAFAFC] dark:bg-[#07060B] text-zinc-900 dark:text-white font-sans overflow-x-hidden relative">
+    <div className="min-h-screen bg-[#FAFAFC] dark:bg-[#030206] text-zinc-900 dark:text-white font-sans overflow-x-hidden relative">
       <AppBackground />
 
       <AppHeader
