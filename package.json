@@ -10,10 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "api": "tsx api-server.ts"
+    "api": "tsx watch api-server.ts"
   },
   "dependencies": {
-    "@google/generative-ai": "^0.24.1",
     "@neondatabase/serverless": "^1.0.2",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
@@ -35,7 +34,6 @@
     "react-dom": "^19.0.0",
     "tailwind-merge": "^3.5.0",
     "tsx": "^4.21.0",
-    "vite": "^6.2.0",
     "winston": "^3.19.0"
   },
   "devDependencies": {

@@ -106,10 +106,10 @@ const AuthPage = ({
                     if (emailFormError) setEmailFormError(null);
                   }}
                   className={cn(
-                    "w-full pl-12 pr-4 py-4 bg-zinc-50 dark:bg-zinc-800 border rounded-2xl focus:outline-none transition-all dark:text-white",
+                    "w-full pl-12 pr-4 py-4 bg-white/20 dark:bg-zinc-800/40 backdrop-blur-sm border rounded-2xl focus:outline-none focus:ring-2 focus:ring-rose-500/20 transition-all dark:text-white",
                     emailFormError
-                      ? "bg-white/20 dark:bg-zinc-800/40 backdrop-blur-sm border-rose-500 focus:ring-2 focus:ring-rose-500/20"
-                      : "bg-white/20 dark:bg-zinc-800/40 backdrop-blur-sm border-white/10 dark:border-zinc-700/30 focus:ring-2 focus:ring-rose-500/20",
+                      ? "border-rose-500"
+                      : "border-white/10 dark:border-zinc-700/30",
                   )}
                 />
               </div>

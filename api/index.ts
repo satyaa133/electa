@@ -5,17 +5,44 @@ dotenv.config({ path: ".env" });
 import bcrypt from "bcryptjs";
 import axios from "axios";
 import { neon } from "@neondatabase/serverless";
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { OriginValidator } from "./middleware/originValidator.js";
-import fs from "fs";
 
 const originConfig = {
   allowedOrigins: [
     "http://localhost:5173",
+    "https://electa-pi.vercel.app",
+    ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
   ],
-  defaultOrigin: "http://localhost:5173",
+  defaultOrigin: process.env.NODE_ENV === "production" ? "https://electa-pi.vercel.app" : "http://localhost:5173",
 };
 const originValidator = new OriginValidator(originConfig);
+
+const memoryRecCache = new Map<string, { data: any; context: any; ts: number }>();
+const MEMORY_CACHE_TTL_MS = 5 * 60 * 1000;
+
+const normalizeRecTitle = (t: string) =>
+  (t || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
+
+function dedupeRecommendations(recs: any[], history: string[] = []): any[] {
+  if (!Array.isArray(recs)) return [];
+  const forbidden = new Set((history || []).map((t) => normalizeRecTitle(t)));
+  const seen = new Set<string>();
+  return recs.filter((r) => {
+    const key = normalizeRecTitle(r?.title);
+    if (!key || forbidden.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function safeJsonParse<T>(value: string | null | undefined, fallback: T): T {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 import { createApiKeyManager } from "./config/apiKeyManager.js";
 
@@ -49,15 +76,23 @@ async function generateContentWithRetry(
     throw err;
   }
 
-  const totalPossible = Math.max(maxRetries, keyManager.getTotalKeys() || 1);
+  const totalKeys = keyManager.getTotalKeys() || 1;
+  const totalAttempts = Math.max(maxRetries, totalKeys);
+  const triedKeys = new Set<string>();
 
-  for (let i = 0; i < totalPossible; i++) {
+  for (let i = 0; i < totalAttempts; i++) {
     const apiKey = keyManager.getNextKey();
-    if (!apiKey) throw new Error("No API keys available");
+    if (!apiKey) break;
 
-    // Log rotation for visibility
+    // Skip keys we've already tried this request to avoid wasting time on known-failed keys
+    if (triedKeys.has(apiKey)) {
+      if (triedKeys.size >= totalKeys) break; // All keys tried
+      continue;
+    }
+    triedKeys.add(apiKey);
+
     const keyHash = crypto.createHash("sha256").update(apiKey).digest("hex").substring(0, 6);
-    console.log(`[Key Rotation] Using API Key (Hash: ${keyHash}) for attempt ${i + 1}`);
+    console.log(`[Key Rotation] Attempt ${i + 1}/${totalAttempts} using key hash: ${keyHash}`);
 
     try {
       const result = await genFunc(apiKey);
@@ -67,25 +102,36 @@ async function generateContentWithRetry(
       const status = err.status || err.response?.status;
       const errMsg = err.message?.toLowerCase() || "";
 
-      const isRetriable =
+      const isQuotaError =
         status === 429 ||
-        status === 503 ||
         errMsg.includes("429") ||
-        errMsg.includes("503") ||
         errMsg.includes("quota") ||
+        errMsg.includes("exhausted") ||
+        errMsg.includes("rate limit");
+
+      const isRetriable =
+        isQuotaError ||
+        status === 503 ||
+        errMsg.includes("503") ||
         errMsg.includes("overloaded") ||
-        errMsg.includes("demand");
+        errMsg.includes("demand") ||
+        errMsg.includes("timeout") ||
+        errMsg.includes("econnreset") ||
+        errMsg.includes("socket hang up");
+
+      if (isQuotaError) {
+        keyManager.markAsExhausted(apiKey);
+      }
+
+      console.warn(
+        `[Retry] Key ${keyHash} attempt ${i + 1} failed: ${errMsg.substring(0, 80)} | retriable=${isRetriable}`,
+      );
 
       if (isRetriable) {
-        if (status === 429 || errMsg.includes("quota")) {
-          keyManager.markAsExhausted(apiKey);
-        }
-        console.warn(
-          `[Retry] Attempt ${i + 1} failed (${status || "error"}). Switching keys...`,
-        );
         continue;
       }
-      throw err;
+
+      throw err; // Non-retriable error (bad request, invalid JSON, etc.)
     }
   }
 
@@ -98,9 +144,10 @@ async function generateContentWithRetry(
       errMsg.includes("exhausted")
     ) {
       lastError.status = 429;
+      lastError.message = "RATE_LIMIT";
     }
   }
-  throw lastError;
+  throw lastError || new Error("All API keys failed");
 }
 
 import cookieParser from "cookie-parser";
@@ -195,7 +242,30 @@ if (process.env.DATABASE_URL || process.env.POSTGRES_URL) {
   logger.warn("⚠️ skipping initDB: Database URL missing.");
 }
 
-// --- CSRF Token Endpoint ---
+function setAuthCookies(res: any, tokens: { accessToken: string; refreshToken?: string }) {
+  const isProd = process.env.NODE_ENV === "production";
+  res.cookie("accessToken", tokens.accessToken, {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: "lax",
+    maxAge: 15 * 60 * 1000,
+    path: "/",
+  });
+  if (tokens.refreshToken) {
+    res.cookie("refreshToken", tokens.refreshToken, {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: "lax",
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+      path: "/api/auth",
+    });
+  }
+}
+
+// --- Health & CSRF Token Endpoints ---
+app.get("/api/health", (_req, res) => {
+  res.json({ ok: true, timestamp: new Date().toISOString() });
+});
 app.get("/api/csrf-token", csrfProtection, csrfTokenHandler);
 
 // --- API Handlers ---
@@ -252,17 +322,21 @@ app.get("/api/location", async (req, res) => {
 });
 
 app.post("/api/recommendations", geminiLimiter, async (req, res) => {
+  const {
+    mood,
+    category,
+    preferences,
+    history,
+    location,
+    userHour,
+    subCategory,
+    refresh,
+    customVibe,
+  } = req.body || {};
+
+  const cleanVibe = typeof customVibe === "string" ? customVibe.trim().slice(0, 80) : "";
+
   try {
-    const {
-      mood,
-      category,
-      preferences,
-      history,
-      location,
-      userHour,
-      subCategory,
-      refresh,
-    } = req.body || {};
     
     if (history && history.length > 0) {
       logger.info(`Excluding ${history.length} items: ${history.slice(0, 5).join(", ")}...`);
@@ -322,10 +396,25 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
     else if (hour >= 17 && hour < 21) timeOfDay = "Evening";
     else timeOfDay = "Late Night";
 
-    // Check DB cache first
-    const cacheKey = `rec:${category}:${subCategory || "all"}:${mood}:${location || "global"}`.toLowerCase();
+    // Check DB cache first (location only matters for food/restaurants)
+    const isFoodCategory = category === "restaurants" || category === "food" || category === "restaurant";
+    const cacheLocation = isFoodCategory ? (location || "global") : "global";
+    const vibeKey = cleanVibe ? `:${cleanVibe.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : "";
+    const cacheKey = `rec:${category}:${subCategory || "all"}:${mood}${vibeKey}:${cacheLocation}`.toLowerCase();
 
     if (!refresh) {
+      const memHit = memoryRecCache.get(cacheKey);
+      if (memHit && Date.now() - memHit.ts < MEMORY_CACHE_TTL_MS) {
+        const filtered = dedupeRecommendations(memHit.data, history);
+        if (filtered.length > 0) {
+          return res.json({
+            recommendations: filtered,
+            context: memHit.context,
+            cached: true,
+          });
+        }
+      }
+
       try {
         const cached = await sql`
           SELECT data, context, created_at
@@ -335,22 +424,17 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
           LIMIT 1
         `;
         if (cached.length > 0) {
-          const ageMs = Date.now() - new Date(cached[0].created_at).getTime();
-          const ageHours = ageMs / (1000 * 60 * 60);
-          const rand = Math.random();
-          const shouldBypass =
-            (ageHours > 1 && ageHours < 6 && rand < 0.2) ||
-            (ageHours >= 6 && rand < 0.5);
-
-          if (!shouldBypass) {
-            console.log(`[Cache Hit] ${cacheKey} (${Math.round(ageHours * 10) / 10}h old)`);
+          const parsedData = safeJsonParse(cached[0].data, []);
+          const parsedContext = safeJsonParse(cached[0].context, { weather: "Clear", timeOfDay: "Day" });
+          memoryRecCache.set(cacheKey, { data: parsedData, context: parsedContext, ts: Date.now() });
+          const filtered = dedupeRecommendations(parsedData, history);
+          if (filtered.length > 0) {
             return res.json({
-              recommendations: JSON.parse(cached[0].data),
-              context: JSON.parse(cached[0].context || '{"weather":"Clear","timeOfDay":"Day"}'),
+              recommendations: filtered,
+              context: parsedContext,
               cached: true,
             });
           }
-          console.log(`[Cache Bypass] Probabilistic refresh (${Math.round(ageHours * 10) / 10}h old)`);
         }
       } catch (err) {
         console.error("[Cache Error]", err);
@@ -359,11 +443,14 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
       console.log(`[Cache Manual Bypass] ${cacheKey}`);
     }
 
-    // Fetch weather parallel to prompt building
-    const weatherPromise = axios
-      .get(`https://wttr.in/${encodeURIComponent(location || "London")}?format=%C`, { timeout: 2500 })
-      .then((r) => (r.data as string)?.trim() || "Clear")
-      .catch(() => "Clear");
+    // Fetch weather in parallel with a tight 600ms cap so it never slows down recommendations
+    const weatherPromise = Promise.race([
+      axios
+        .get(`https://wttr.in/${encodeURIComponent(location || "London")}?format=%C`, { timeout: 600 })
+        .then((r) => (r.data as string)?.trim() || "Clear")
+        .catch(() => "Clear"),
+      new Promise<string>((resolve) => setTimeout(() => resolve("Clear"), 600)),
+    ]);
 
     // Build AI prompt
     let targetType = "items";
@@ -458,39 +545,41 @@ app.post("/api/recommendations", geminiLimiter, async (req, res) => {
     const weather = await weatherPromise;
 
     const prompt = `
-Recommend exactly 9 ${targetType} that match mood: "${mood}".
+Recommend exactly 6 ${targetType} that match mood: "${mood}".
 
 Context:
 - Subcategory: ${subCategory || "general"}
-- Time of Day: ${timeOfDay}
+${cleanVibe ? `- Custom Vibe / Request: ${cleanVibe}\n` : ""}- Time of Day: ${timeOfDay}
 - Weather: ${weather}
 - User preferences: ${filteredPrefs.join(", ") || "none"}
 
 STRICT REQUIREMENT: Every single item MUST be a ${targetType}. No exceptions.
 
-Return a JSON array of exactly 9 objects. Each object must have:
+Return a JSON array of exactly 6 objects. Each object must have:
 {
   "id": "unique-slug",
   "title": "Item title",
-  "description": "2-3 sentence description",
+  "description": "1-2 concise sentences",
   "category": "${category}",
-  "reason": "1 sentence explaining why this suits mood: ${mood}",
+  "reason": "1 short sentence explaining why this suits mood: ${mood}",
   "details": { ${detailsFormat} }
 }
 `;
 
     const result = await generateContentWithRetry(async (key) => {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent?key=${key}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
       const payload = {
         contents: [{ parts: [{ text: prompt }] }],
         systemInstruction: { parts: [{ text: systemInstruction }] },
         generationConfig: {
           responseMimeType: "application/json",
           temperature: 0.9,
+          maxOutputTokens: 1200,
+          thinkingConfig: { thinkingBudget: 0 },
         },
       };
 
-      const res = await axios.post(url, payload, { timeout: 30000 }).catch((err) => {
+      const res = await axios.post(url, payload, { timeout: 8000 }).catch((err) => {
         const msg = err.response?.data?.error?.message || err.message;
         console.error("!!! AXIOS GEMINI ERROR !!!", msg);
         throw new Error(msg);
@@ -505,13 +594,8 @@ Return a JSON array of exactly 9 objects. Each object must have:
         throw new Error("Invalid JSON from AI");
       }
 
-      const normalize = (t: string) => (t || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
-      const forbidden = new Set((history || []).map((t: string) => normalize(t)));
-
-      // Filter locally instead of retrying
-      if (Array.isArray(recs)) {
-        recs = recs.filter((r: any) => !forbidden.has(normalize(r.title)));
-      }
+      // Filter out already-seen items and deduplicate within the batch
+      recs = dedupeRecommendations(recs, history);
 
       return { data: recs };
     });
@@ -527,10 +611,14 @@ Return a JSON array of exactly 9 objects. Each object must have:
       });
     }
 
+    const finalRecs = Array.isArray(recommendations) ? recommendations : [];
+    const contextObj = { weather, timeOfDay };
+    memoryRecCache.set(cacheKey, { data: finalRecs, context: contextObj, ts: Date.now() });
+
     // Fire-and-forget cache write — don't block the HTTP response
     sql`
       INSERT INTO recommendations_cache (cache_key, data, context)
-      VALUES (${cacheKey}, ${JSON.stringify(recommendations)}, ${JSON.stringify({ weather, timeOfDay })})
+      VALUES (${cacheKey}, ${JSON.stringify(finalRecs)}, ${JSON.stringify(contextObj)})
       ON CONFLICT (cache_key)
       DO UPDATE SET
         data = EXCLUDED.data,
@@ -541,13 +629,41 @@ Return a JSON array of exactly 9 objects. Each object must have:
       .catch((err: Error) => console.error("[Cache Error] Store failed:", err));
 
     res.json({
-      recommendations: Array.isArray(recommendations) ? recommendations : [],
-      context: { weather, timeOfDay },
+      recommendations: finalRecs,
+      context: contextObj,
     });
   } catch (err: any) {
     console.error("!!! CRITICAL API ERROR !!!", err.message || err);
     logger.error("Rec API error", { error: err.message, stack: err.stack, status: err.status });
-    res.status(500).json({ error: err.message || "Gemini API failure" });
+
+    // Fallback: try to serve stale cached data rather than showing an error
+    try {
+      const isFoodCategory = category === "restaurants" || category === "food" || category === "restaurant";
+      const exactKey = `rec:${category}:${subCategory || "all"}:${mood}:${isFoodCategory ? (location || "global") : "global"}`.toLowerCase();
+      const globalKey = `rec:${category}:${subCategory || "all"}:${mood}:global`.toLowerCase();
+      const stale = await sql`
+        SELECT data, context, created_at
+        FROM recommendations_cache
+        WHERE cache_key IN (${exactKey}, ${globalKey})
+        ORDER BY CASE WHEN cache_key = ${exactKey} THEN 0 ELSE 1 END, created_at DESC
+        LIMIT 1
+      `;
+      if (stale.length > 0) {
+        const ageHours = (Date.now() - new Date(stale[0].created_at).getTime()) / 3600000;
+        console.log(`[Cache Fallback] Serving stale cache (${Math.round(ageHours)}h old) due to API failure`);
+        return res.json({
+          recommendations: safeJsonParse(stale[0].data, []),
+          context: safeJsonParse(stale[0].context, { weather: "Clear", timeOfDay: "Day" }),
+          cached: true,
+          stale: true,
+        });
+      }
+    } catch (cacheErr) {
+      console.error("[Cache Fallback] Also failed:", cacheErr);
+    }
+
+    const status = err.message === "RATE_LIMIT" ? 429 : 500;
+    res.status(status).json({ error: err.message || "Gemini API failure" });
   }
 });
 
@@ -557,29 +673,41 @@ app.post("/api/ask", geminiLimiter, async (req, res) => {
     if (!recommendation || !question)
       return res.status(400).json({ error: "Missing data" });
 
-    const result = await generateContentWithRetry(async (key) => {
-      const genAI = new GoogleGenerativeAI(key);
-      const modelInstance = genAI.getGenerativeModel({
-        model: "gemini-flash-latest",
-      });
-      const historyContext = (chatHistory || [])
-        .map(
-          (msg: any) =>
-            `${msg.role === "user" ? "User" : "Electa"}: ${msg.content}`,
-        )
-        .join("\n");
+    const historyContext = (chatHistory || [])
+      .map(
+        (msg: any) =>
+          `${msg.role === "user" ? "User" : "Electa"}: ${msg.content}`,
+      )
+      .join("\n");
 
-      const context = `
-                Context: Recommendation for ${recommendation.title}. 
-                Details: ${JSON.stringify(recommendation.details)}
-                User Question: ${question}
-                Prev History: ${historyContext}
-                Answer as Electa, concise and helpful. Add external links ONLY if truly needed.
-            `;
-      return await modelInstance.generateContent(context);
+    const contextPrompt = `Context: Recommendation for ${recommendation.title} (${recommendation.category || "general"}).
+Details: ${JSON.stringify(recommendation.details || {})}
+Prev History:
+${historyContext || "none"}
+User Question: ${question}
+Answer as Electa, concise and helpful. Add external links ONLY if truly needed.`;
+
+    const text = await generateContentWithRetry(async (key) => {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${key}`;
+      const payload = {
+        contents: [{ parts: [{ text: contextPrompt }] }],
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: 500,
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      };
+
+      const response = await axios.post(url, payload, { timeout: 8000 }).catch((err) => {
+        const msg = err.response?.data?.error?.message || err.message;
+        console.error("!!! AXIOS ASK GEMINI ERROR !!!", msg);
+        throw new Error(msg);
+      });
+
+      const answer = response.data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (!answer) throw new Error("Empty response from AI");
+      return answer;
     });
-    const response = await result.response;
-    const text = response.text();
 
     res.json({
       answer: text || "No response",
@@ -587,7 +715,8 @@ app.post("/api/ask", geminiLimiter, async (req, res) => {
     });
   } catch (err: any) {
     logger.error("Ask API error", { error: err.message });
-    res.status(err.status || 500).json({ error: "AI Handler failed" });
+    const status = err.message === "RATE_LIMIT" ? 429 : err.status || 500;
+    res.status(status).json({ error: err.message || "AI Handler failed" });
   }
 });
 
@@ -614,13 +743,7 @@ app.post(
       const newUserId = newUsers[0].id;
 
       const tokens = sessionManager.createSessionTokens(newUserId, email);
-      res.cookie("accessToken", tokens.accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 15 * 60 * 1000,
-        path: "/",
-      });
+      setAuthCookies(res, tokens);
 
       const user = {
         email,
@@ -670,23 +793,17 @@ app.post(
         userRecord.id,
         userRecord.email,
       );
-      res.cookie("accessToken", tokens.accessToken, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 15 * 60 * 1000,
-        path: "/",
-      });
+      setAuthCookies(res, tokens);
 
       const user = {
         email: userRecord.email,
         name: userRecord.name,
-        bio: userRecord.bio,
+        bio: userRecord.bio || "",
         profile_photo: userRecord.profile_photo || "",
-        preferences: JSON.parse(userRecord.preferences),
-        bookmarks: JSON.parse(userRecord.bookmarks || "[]"),
+        preferences: safeJsonParse(userRecord.preferences, { genres: [], dietary: [], interests: [] }),
+        bookmarks: safeJsonParse(userRecord.bookmarks, []),
         location: userRecord.location || "",
-        activities: JSON.parse(userRecord.activities || "[]"),
+        activities: safeJsonParse(userRecord.activities, []),
       };
 
       res.json({ user });
@@ -698,6 +815,28 @@ app.post(
     }
   },
 );
+
+app.post("/api/auth/refresh", (req, res) => {
+  const refreshToken = req.cookies?.refreshToken;
+  if (!refreshToken) {
+    return res.status(401).json({ error: "No refresh token provided" });
+  }
+  const newAccessToken = sessionManager.refreshAccessToken(refreshToken);
+  if (!newAccessToken) {
+    return res.status(401).json({ error: "Invalid or expired refresh token" });
+  }
+  setAuthCookies(res, { accessToken: newAccessToken });
+  res.json({ ok: true });
+});
+
+app.post("/api/auth/logout", (req, res) => {
+  if (req.cookies?.accessToken) sessionManager.revokeToken(req.cookies.accessToken);
+  if (req.cookies?.refreshToken) sessionManager.revokeToken(req.cookies.refreshToken);
+  const isProd = process.env.NODE_ENV === "production";
+  res.clearCookie("accessToken", { httpOnly: true, secure: isProd, sameSite: "lax", path: "/" });
+  res.clearCookie("refreshToken", { httpOnly: true, secure: isProd, sameSite: "lax", path: "/api/auth" });
+  res.json({ ok: true });
+});
 
 app.post(
   "/api/user/update",
@@ -736,12 +875,12 @@ app.post(
       const user = {
         email: userRecord.email,
         name: userRecord.name,
-        bio: userRecord.bio,
+        bio: userRecord.bio || "",
         profile_photo: userRecord.profile_photo || "",
-        preferences: JSON.parse(userRecord.preferences),
-        bookmarks: JSON.parse(userRecord.bookmarks || "[]"),
+        preferences: safeJsonParse(userRecord.preferences, { genres: [], dietary: [], interests: [] }),
+        bookmarks: safeJsonParse(userRecord.bookmarks, []),
         location: userRecord.location || "",
-        activities: JSON.parse(userRecord.activities || "[]"),
+        activities: safeJsonParse(userRecord.activities, []),
       };
 
       res.json({ user });
@@ -754,7 +893,6 @@ app.post(
   },
 );
 
-// OAuth credentials 
 
 app.get("/api/auth/google/url", (req, res) => {
   const origin = (req.query.origin as string) || "*";
@@ -777,6 +915,46 @@ app.get("/api/auth/google/url", (req, res) => {
   res.json({ url });
 });
 
+function sendOAuthPopupResponse(res: any, payload: Record<string, any>, origin: string) {
+  const serialized = JSON.stringify(payload).replace(/</g, "\\u003c");
+  const safeOrigin = JSON.stringify(origin);
+  res.send(`<!DOCTYPE html>
+<html>
+<head><title>Electa Authentication</title></head>
+<body>
+<script>
+(function() {
+  var payload = ${serialized};
+  var targetOrigin = ${safeOrigin};
+  try {
+    if (window.opener && !window.opener.closed) {
+      window.opener.postMessage(payload, targetOrigin);
+    }
+  } catch (e) {}
+  try {
+    var bc = new BroadcastChannel('electa_oauth');
+    bc.postMessage(payload);
+    bc.close();
+  } catch (e) {}
+  try {
+    localStorage.setItem('electa_oauth_result', JSON.stringify({ payload: payload, ts: Date.now() }));
+    if (payload.type === 'OAUTH_SUCCESS' && payload.user) {
+      localStorage.setItem('electa_user', JSON.stringify(payload.user));
+      localStorage.setItem('electa_has_entered', 'true');
+    }
+  } catch (e) {}
+  try { window.close(); } catch (e) {}
+  setTimeout(function() {
+    if (!window.closed) {
+      window.location.href = targetOrigin;
+    }
+  }, 150);
+})();
+</script>
+</body>
+</html>`);
+}
+
 async function handleOAuthSuccess(res: any, email: string, name: string, picture: string, origin: string, providerName: string) {
   // Upsert in a single round-trip: insert if new, do nothing if existing, return row either way
   const upserted = await sql`
@@ -789,16 +967,25 @@ async function handleOAuthSuccess(res: any, email: string, name: string, picture
   `;
   const userRecord = upserted[0];
   const tokens = sessionManager.createSessionTokens(userRecord.id, userRecord.email);
-  res.cookie("accessToken", tokens.accessToken, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", maxAge: 15 * 60 * 1000, path: "/" });
-  const user = { email: userRecord.email, name: userRecord.name, bio: userRecord.bio, profile_photo: userRecord.profile_photo || "", preferences: JSON.parse(userRecord.preferences), bookmarks: JSON.parse(userRecord.bookmarks || "[]"), location: userRecord.location || "", activities: JSON.parse(userRecord.activities || "[]") };
-  res.send(`<script>window.opener.postMessage({ type: 'OAUTH_SUCCESS', user: ${JSON.stringify(user).replace(/</g, "\\u003c")} }, "${origin}");window.close();</script>`);
+  setAuthCookies(res, tokens);
+  const user = {
+    email: userRecord.email,
+    name: userRecord.name,
+    bio: userRecord.bio || "",
+    profile_photo: userRecord.profile_photo || "",
+    preferences: safeJsonParse(userRecord.preferences, { genres: [], dietary: [], interests: [] }),
+    bookmarks: safeJsonParse(userRecord.bookmarks, []),
+    location: userRecord.location || "",
+    activities: safeJsonParse(userRecord.activities, []),
+  };
+  sendOAuthPopupResponse(res, { type: "OAUTH_SUCCESS", user }, origin);
 }
 
 app.get("/api/auth/google/callback", async (req, res) => {
   const { code, error, state } = req.query as { code: string, error: string, state: string };
   let origin = originConfig.defaultOrigin;
   try { if (state) origin = originValidator.sanitize(JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin); } catch (e) {}
-  if (error) return res.send(`<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`);
+  if (error) return sendOAuthPopupResponse(res, { type: "OAUTH_CANCELLED" }, origin);
 
   // NOTE: Google requires the redirect_uri used in the token request to MATCH EXACTLY the one used in the auth request!
   const redirectUri = process.env.NODE_ENV === "production" || origin.includes("electa-pi.vercel.app")
@@ -819,27 +1006,34 @@ app.get("/api/auth/google/callback", async (req, res) => {
     await handleOAuthSuccess(res, userRes.data.email, userRes.data.name || "Google User", userRes.data.picture || "", origin, "Google");
   } catch (err: any) {
     logger.error("Google OAuth Error", { error: err.response?.data || err.message });
-    res.send(`<script>window.opener.postMessage({ type: 'OAUTH_ERROR', error: "Google Authentication Failed" }, "${origin}");window.close();</script>`);
+    sendOAuthPopupResponse(res, { type: "OAUTH_ERROR", error: "Google Authentication Failed" }, origin);
   }
 });
 
 app.get("/api/auth/github/url", (req, res) => {
-  const origin = (req.query.origin as string) || "*";
-  if (!process.env.GITHUB_CLIENT_ID?.trim()) return res.status(500).json({ error: "GitHub Client ID not configured" });
-  const redirectUri = origin === "*" ? `${req.protocol}://${req.get("host")}/api/auth/github/callback` : `${origin.replace(/\/$/, "")}/api/auth/github/callback`;
-  res.json({ url: `https://github.com/login/oauth/authorize?client_id=${process.env.GITHUB_CLIENT_ID?.trim()}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=user:email&state=${Buffer.from(JSON.stringify({ origin })).toString("base64")}` });
+  const origin = (req.query.origin as string) || originConfig.defaultOrigin;
+  const clientId = process.env.GITHUB_CLIENT_ID?.trim();
+  if (!clientId) return res.status(500).json({ error: "GitHub Client ID not configured" });
+  const redirectUri = process.env.NODE_ENV === "production" || origin.includes("electa-pi.vercel.app")
+    ? "https://electa-pi.vercel.app/api/auth/github/callback"
+    : `${origin.replace(/\/$/, "")}/api/auth/github/callback`;
+  res.json({ url: `https://github.com/login/oauth/authorize?client_id=${clientId}&redirect_uri=${encodeURIComponent(redirectUri)}&scope=user:email&state=${Buffer.from(JSON.stringify({ origin })).toString("base64")}` });
 });
 
 app.get("/api/auth/github/callback", async (req, res) => {
   const { code, error, state } = req.query as { code: string, error: string, state: string };
   let origin = originConfig.defaultOrigin;
   try { if (state) origin = originValidator.sanitize(JSON.parse(Buffer.from(state, "base64").toString("utf8")).origin); } catch (e) {}
-  if (error) return res.send(`<script>window.opener.postMessage({ type: 'OAUTH_CANCELLED' }, "${origin}");window.close();</script>`);
+  if (error) return sendOAuthPopupResponse(res, { type: "OAUTH_CANCELLED" }, origin);
+
+  const redirectUri = process.env.NODE_ENV === "production" || origin.includes("electa-pi.vercel.app")
+    ? "https://electa-pi.vercel.app/api/auth/github/callback"
+    : `${origin.replace(/\/$/, "")}/api/auth/github/callback`;
 
   try {
     const tokenRes = await axios.post(
       "https://github.com/login/oauth/access_token",
-      { client_id: process.env.GITHUB_CLIENT_ID?.trim(), client_secret: process.env.GITHUB_CLIENT_SECRET?.trim(), code },
+      { client_id: process.env.GITHUB_CLIENT_ID?.trim(), client_secret: process.env.GITHUB_CLIENT_SECRET?.trim(), code, redirect_uri: redirectUri },
       { headers: { Accept: "application/json", "User-Agent": "node.js" }, timeout: 8000 },
     );
     if (!tokenRes.data.access_token) throw new Error(tokenRes.data.error_description || "No access token");
@@ -847,14 +1041,16 @@ app.get("/api/auth/github/callback", async (req, res) => {
     const authHeaders = { Authorization: `Bearer ${tokenRes.data.access_token}`, "User-Agent": "node.js" };
     const [userRes, emailRes] = await Promise.all([
       axios.get("https://api.github.com/user", { headers: authHeaders, timeout: 8000 }),
-      axios.get("https://api.github.com/user/emails", { headers: authHeaders, timeout: 8000 }),
+      axios.get("https://api.github.com/user/emails", { headers: authHeaders, timeout: 8000 }).catch(() => ({ data: [] })),
     ]);
-    const primaryEmail = emailRes.data.find((e: any) => e.primary)?.email || emailRes.data[0]?.email;
+    const primaryEmail =
+      (Array.isArray(emailRes.data) ? emailRes.data.find((e: any) => e.primary)?.email || emailRes.data[0]?.email : null) ||
+      userRes.data?.email;
     if (!primaryEmail) throw new Error("No GitHub email found");
     await handleOAuthSuccess(res, primaryEmail, userRes.data.name || userRes.data.login || "GitHub User", userRes.data.avatar_url || "", origin, "GitHub");
   } catch (err: any) {
     logger.error("GitHub OAuth Error", { error: err.response?.data || err.message });
-    res.send(`<script>window.opener.postMessage({ type: 'OAUTH_ERROR', error: "GitHub Authentication Failed" }, "${origin}");window.close();</script>`);
+    sendOAuthPopupResponse(res, { type: "OAUTH_ERROR", error: "GitHub Authentication Failed" }, origin);
   }
 });
 

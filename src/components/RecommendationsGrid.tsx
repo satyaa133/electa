@@ -34,16 +34,39 @@ const RecommendationsGrid = ({
 }: RecommendationsGridProps) => {
   return (
     <section className="relative min-h-[400px]">
-      <AnimatePresence mode="wait">
+      <AnimatePresence>
         {isLoading ? (
           <motion.div
             key="loading"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="absolute inset-0 flex flex-col items-center justify-center"
+            className="space-y-6"
           >
-            <LoadingText />
+            <div className="flex justify-center">
+              <LoadingText />
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {Array.from({ length: 6 }).map((_, idx) => (
+                <div
+                  key={idx}
+                  className="h-72 rounded-[32px] bg-white/40 dark:bg-zinc-900/40 backdrop-blur-md border border-white/20 dark:border-zinc-800/50 p-6 flex flex-col justify-between animate-pulse"
+                >
+                  <div>
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="h-5 w-20 rounded-full bg-zinc-200/70 dark:bg-zinc-800" />
+                      <div className="h-4 w-10 rounded-full bg-zinc-200/70 dark:bg-zinc-800" />
+                    </div>
+                    <div className="h-6 w-3/4 rounded-xl bg-zinc-200/80 dark:bg-zinc-800 mb-3" />
+                    <div className="space-y-2">
+                      <div className="h-3.5 w-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/80" />
+                      <div className="h-3.5 w-5/6 rounded-lg bg-zinc-200/60 dark:bg-zinc-800/80" />
+                    </div>
+                  </div>
+                  <div className="h-16 w-full rounded-2xl bg-zinc-200/50 dark:bg-zinc-800/60" />
+                </div>
+              ))}
+            </div>
           </motion.div>
         ) : mood ? (
           apiError ? (

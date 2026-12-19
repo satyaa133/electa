@@ -29,17 +29,24 @@ const RecCard = ({
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       whileHover={{ y: -4 }}
-      className="group relative bg-white/40 dark:bg-zinc-900/40 backdrop-blur-md rounded-[40px] border border-white/20 dark:border-zinc-800/50 shadow-xl shadow-zinc-200/50 dark:shadow-black/50 hover:shadow-2xl hover:shadow-rose-500/10 transition-all duration-500 cursor-pointer overflow-hidden flex flex-col h-full"
+      className="group relative bg-white/50 dark:bg-zinc-900/50 backdrop-blur-xl rounded-[32px] border border-white/30 dark:border-zinc-800/60 shadow-lg shadow-zinc-200/40 dark:shadow-black/40 hover:shadow-2xl hover:shadow-rose-500/10 hover:border-rose-500/20 transition-all duration-300 cursor-pointer overflow-hidden flex flex-col h-full"
       onClick={onClick}
     >
       <div className="p-6 flex-1 flex flex-col">
-        <div className="flex items-center justify-between mb-3">
-          <span className="px-3 py-1 bg-zinc-100 dark:bg-zinc-900 rounded-full text-[10px] font-bold uppercase tracking-widest text-zinc-900 dark:text-white border border-zinc-200 dark:border-zinc-700">
-            {rec.category}
-          </span>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="px-3 py-1 bg-zinc-100/90 dark:bg-zinc-800/90 rounded-full text-[10px] font-bold uppercase tracking-widest text-zinc-900 dark:text-white border border-zinc-200/80 dark:border-zinc-700/80 shrink-0">
+              {rec.category}
+            </span>
+            {rec.details?.year && (
+              <span className="text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 truncate">
+                {rec.details.year}
+              </span>
+            )}
+          </div>
           {rec.details?.rating && (
-            <div className="flex items-center gap-1 text-amber-500 font-bold text-sm">
-              <Star size={14} fill="currentColor" /> {rec.details.rating}
+            <div className="flex items-center gap-1 text-amber-500 font-bold text-xs shrink-0 bg-amber-500/10 px-2 py-0.5 rounded-full">
+              <Star size={12} fill="currentColor" /> {rec.details.rating}
             </div>
           )}
         </div>
@@ -59,7 +66,7 @@ const RecCard = ({
         </div>
 
         <div
-          className="flex items-center justify-between"
+          className="flex items-center justify-between mt-auto pt-2"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-2">

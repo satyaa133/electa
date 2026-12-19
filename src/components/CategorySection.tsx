@@ -19,8 +19,8 @@ const CategorySection = ({
     <motion.section
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1], delay: 0.2 }}
-      className="mb-12"
+      transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1], delay: 0.1 }}
+      className="mb-10"
     >
       <div className="mb-4">
         <h3 className="text-lg md:text-xl font-bold text-zinc-900 dark:text-white">

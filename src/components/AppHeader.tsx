@@ -30,18 +30,18 @@ const AppHeader = ({
   onLogoClick,
 }: AppHeaderProps) => {
   return (
-    <header className="sticky top-0 z-30 px-4 md:px-6 py-4 transition-all">
+    <header className="sticky top-0 z-30 px-4 md:px-6 pt-3 pb-2 transition-all">
       <motion.div
         initial={{ opacity: 0, y: -10 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.8, ease: [0.22, 1, 0.36, 1] }}
-        className="max-w-7xl mx-auto flex items-center justify-between"
+        transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+        className="max-w-7xl mx-auto flex items-center justify-between bg-white/65 dark:bg-zinc-900/65 backdrop-blur-xl border border-white/30 dark:border-zinc-800/60 rounded-full px-4 md:px-6 py-2 shadow-lg shadow-zinc-200/20 dark:shadow-black/30"
       >
         <div className="flex items-center gap-3">
           <img
             src={logoIcon}
             alt="Electa Logo"
-            className="h-36 scale-110 origin-left w-auto drop-shadow-sm hover:scale-110 transition-transform cursor-pointer"
+            className="h-10 md:h-12 w-auto drop-shadow-sm hover:scale-105 transition-transform cursor-pointer"
             onClick={onLogoClick}
           />
         </div>

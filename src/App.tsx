@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import { ShieldCheck, Zap } from "lucide-react";
 import { motion } from "motion/react";
 import { askFollowUp } from "./services/gemini";
@@ -8,16 +8,17 @@ import { normalizeTitle } from "./constants";
 
 // Components
 import AppBackground from "./components/AppBackground";
-import AuthPage from "./components/AuthPage";
 import AppHeader from "./components/AppHeader";
 import MoodSection from "./components/MoodSection";
 import CategorySection from "./components/CategorySection";
 import RecommendationsGrid from "./components/RecommendationsGrid";
-import DetailModal from "./components/DetailModal";
-import ProfileModal from "./components/ProfileModal";
-import LocationModal from "./components/LocationModal";
-import ChatModal from "./components/ChatModal";
-import LandingPage from "./components/LandingPage";
+
+const AuthPage = lazy(() => import("./components/AuthPage"));
+const DetailModal = lazy(() => import("./components/DetailModal"));
+const ProfileModal = lazy(() => import("./components/ProfileModal"));
+const LocationModal = lazy(() => import("./components/LocationModal"));
+const ChatModal = lazy(() => import("./components/ChatModal"));
+const LandingPage = lazy(() => import("./components/LandingPage"));
 
 export default function App() {
   // Landing Page State
@@ -36,6 +37,7 @@ export default function App() {
 
   // Discovery State
   const [mood, setMood] = useState<string | null>(null);
+  const [customVibe, setCustomVibe] = useState<string>("");
   const [category, setCategory] = useState<string>("movies");
   const [subCategory, setSubCategory] = useState<string | null>(null);
   const [recommendations, setRecommendations] = useState<Recommendation[]>([]);
@@ -81,6 +83,17 @@ export default function App() {
     }
   });
   const [csrfToken, setCsrfToken] = useState<string>("");
+  const [toast, setToast] = useState<{ message: string; type: "info" | "error" } | null>(null);
+
+  const showToast = useCallback((message: string, type: "info" | "error" = "info") => {
+    setToast({ message, type });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   // Persistence Effects
 
@@ -104,17 +117,21 @@ export default function App() {
   useEffect(() => { localStorage.setItem("electa_disliked", JSON.stringify([...dislikedIds])); }, [dislikedIds]);
   useEffect(() => { localStorage.setItem("electa_rec_cache", JSON.stringify(recCache)); }, [recCache]);
 
-  useEffect(() => {
-    fetch("/api/csrf-token")
-      .then((r) => r.json())
-      .then((d) => setCsrfToken(d.csrfToken || ""))
-      .catch(() => {});
-    fetch("/api/location").catch(() => {});
+  const refreshCsrfToken = useCallback(async () => {
+    try {
+      const r = await fetch("/api/csrf-token", { credentials: "include" });
+      const d = await r.json();
+      const token = d.csrfToken || "";
+      setCsrfToken(token);
+      return token;
+    } catch {
+      return "";
+    }
   }, []);
 
   useEffect(() => {
-    if (!location || location === "Location unavailable") requestLocation();
-  }, []);
+    refreshCsrfToken();
+  }, [refreshCsrfToken]);
 
   useEffect(() => { setRefreshCount(0); }, [mood, category, subCategory]);
 
@@ -128,6 +145,7 @@ export default function App() {
       fetch("/api/user/update", {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+        credentials: "include",
         body: JSON.stringify({ email: user.email, bio: user.bio, profile_photo: user.profile_photo, preferences: user.preferences, bookmarks: user.bookmarks, location: newLoc }),
       }).catch(() => {});
     }
@@ -143,61 +161,106 @@ export default function App() {
     return false;
   };
 
-  const requestLocation = () => {
+  const requestLocation = (): Promise<string | null> => {
     setIsLocating(true);
-    if (!navigator.geolocation) {
-      fetchIPLocation().then((ok) => { if (!ok) handleSetLocation("Location not supported"); setIsLocating(false); });
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const { latitude, longitude } = pos.coords;
-        try {
-          const res = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=10&addressdetails=1`,
-            { headers: { "Accept-Language": "en-US,en;q=0.9" } },
-          );
-          if (!res.ok) throw new Error("Geocoding error");
-          const data = await res.json();
-          const addr = data.address || {};
-          const city = addr.city || addr.town || addr.village || addr.suburb || addr.city_district || addr.county || "Unknown Location";
-          const state = addr.state || addr.region || "";
-          const country = addr.country || "";
-          let loc = city;
-          if (state) loc += `, ${state}`;
-          else if (country) loc += `, ${country}`;
-          handleSetLocation(loc);
-        } catch {
-          const ok = await fetchIPLocation();
-          if (!ok) handleSetLocation(`${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°`);
-        } finally {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        fetchIPLocation().then((ok) => {
+          if (!ok) handleSetLocation("Location not supported");
           setIsLocating(false);
-        }
-      },
-      async () => {
-        const ok = await fetchIPLocation();
-        if (!ok) handleSetLocation("Location unavailable");
-        setIsLocating(false);
-      },
-      { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
-    );
+          resolve(null);
+        });
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const { latitude, longitude } = pos.coords;
+          try {
+            const res = await fetch(
+              `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&zoom=10&addressdetails=1`,
+              { headers: { "Accept-Language": "en-US,en;q=0.9" } },
+            );
+            if (!res.ok) throw new Error("Geocoding error");
+            const data = await res.json();
+            const addr = data.address || {};
+            const city = addr.city || addr.town || addr.village || addr.suburb || addr.city_district || addr.county || "Unknown Location";
+            const state = addr.state || addr.region || "";
+            const country = addr.country || "";
+            let loc = city;
+            if (state) loc += `, ${state}`;
+            else if (country) loc += `, ${country}`;
+            handleSetLocation(loc);
+            resolve(loc);
+          } catch {
+            const ok = await fetchIPLocation();
+            if (!ok) {
+              const fallbackLoc = `${latitude.toFixed(2)}°, ${longitude.toFixed(2)}°`;
+              handleSetLocation(fallbackLoc);
+              resolve(fallbackLoc);
+            } else {
+              resolve(null);
+            }
+          } finally {
+            setIsLocating(false);
+          }
+        },
+        async () => {
+          const ok = await fetchIPLocation();
+          if (!ok) handleSetLocation("Location unavailable");
+          setIsLocating(false);
+          resolve(null);
+        },
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+      );
+    });
   };
 
-  // Backend Sync Helper
+  // Backend Sync Helper with silent 401 refresh + toast feedback
+
+  const postUserUpdate = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const send = (token: string) =>
+        fetch("/api/user/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-csrf-token": token },
+          credentials: "include",
+          body: JSON.stringify(payload),
+        });
+
+      try {
+        let res = await send(csrfToken);
+        if (res.status === 401) {
+          const refreshRes = await fetch("/api/auth/refresh", { method: "POST", credentials: "include" });
+          if (refreshRes.ok) {
+            const newToken = await refreshCsrfToken();
+            res = await send(newToken || csrfToken);
+          }
+        }
+        if (!res.ok) {
+          if (res.status === 401) {
+            showToast("Session expired — please sign in again to save changes", "error");
+          } else {
+            showToast("Could not sync changes to cloud", "error");
+          }
+          return null;
+        }
+        return await res.json();
+      } catch {
+        showToast("Offline — changes saved locally only", "error");
+        return null;
+      }
+    },
+    [csrfToken, refreshCsrfToken, showToast],
+  );
 
   const syncUser = useCallback(
     (updated: UserProfile) => {
       setUser(updated);
       if (user) {
-        fetch("/api/user/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
-          credentials: "include",
-          body: JSON.stringify(updated),
-        }).catch(() => {});
+        postUserUpdate(updated as unknown as Record<string, unknown>);
       }
     },
-    [user, csrfToken],
+    [user, postUserUpdate],
   );
 
   // Recommendations
@@ -205,7 +268,8 @@ export default function App() {
   const handleFetchRecommendations = useCallback(
     async (forceRefresh = false) => {
       if (!mood) return;
-      const cacheKey = `${mood}-${category}-${subCategory || "all"}`;
+      const vibeSlug = customVibe ? `-${customVibe.toLowerCase().replace(/[^a-z0-9]+/g, "-")}` : "";
+      const cacheKey = `${mood}-${category}-${subCategory || "all"}${vibeSlug}`;
       if (!forceRefresh && recCache[cacheKey]) {
         setRecommendations(recCache[cacheKey]);
         setApiError(null);
@@ -215,9 +279,27 @@ export default function App() {
       if (forceRefresh) setRefreshCount(nextCount);
 
       const currentRecs = recommendations;
+      const updatedHistory = forceRefresh
+        ? [...new Set([...history, ...currentRecs.map((r) => r.title)])].slice(-150)
+        : history;
+      if (forceRefresh) {
+        setHistory(updatedHistory);
+      }
       setIsLoading(true);
       setRecommendations([]);
       setApiError(null);
+
+      // Ask for location permission only when searching for food/restaurants if not yet determined
+      let activeLocation = location;
+      const isFoodCategory = category === "restaurants" || category === "food" || category === "restaurant";
+      if (isFoodCategory && (!activeLocation || activeLocation.includes("unavailable") || activeLocation.includes("not supported"))) {
+        try {
+          const resolvedLoc = await requestLocation();
+          if (resolvedLoc) {
+            activeLocation = resolvedLoc;
+          }
+        } catch { }
+      }
 
       try {
         const prefs = user
@@ -230,10 +312,12 @@ export default function App() {
             mood, category, subCategory, preferences: prefs,
             history: [...new Set([
               ...Array.from(likedIds),
-              ...(user?.activities?.filter((a) => a.type === "like").map((a) => a.itemTitle) || []),
-              ...(forceRefresh ? currentRecs.map((r) => r.title) : []),
-            ])].slice(-100),
-            location: location || undefined,
+              ...Array.from(dislikedIds),
+              ...(user?.activities?.map((a) => a.itemTitle) || []),
+              ...updatedHistory,
+            ])].slice(-150),
+            location: activeLocation || undefined,
+            customVibe: customVibe || undefined,
             userHour: new Date().getHours(),
             refresh: forceRefresh,
             _t: Date.now(),
@@ -245,12 +329,21 @@ export default function App() {
           throw new Error(err?.error || "Failed to fetch recommendations");
         }
         const data = await res.json();
-        const recs = (data.recommendations || []).map((r: Recommendation) => ({
-          ...r,
-          title: r.title || "Recommendation",
-          details: r.details || {},
-        }));
+        const seen = new Set<string>();
+        const recs = (data.recommendations || [])
+          .map((r: Recommendation) => ({
+            ...r,
+            title: r.title || "Recommendation",
+            details: r.details || {},
+          }))
+          .filter((r: Recommendation) => {
+            const key = normalizeTitle(r.title);
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          });
         setRecommendations(recs);
+        setHistory((prev) => [...new Set([...prev, ...recs.map((r: Recommendation) => r.title)])].slice(-150));
         setRecCache((prev) => ({ ...prev, [cacheKey]: recs }));
         if (data.context) setApiContext(data.context);
       } catch (err: unknown) {
@@ -261,17 +354,62 @@ export default function App() {
         setIsLoading(false);
       }
     },
-    [mood, category, subCategory, likedIds, refreshCount, location, user, recCache, csrfToken],
+    [mood, customVibe, category, subCategory, likedIds, dislikedIds, history, refreshCount, location, user, recCache, csrfToken, recommendations],
   );
 
   useEffect(() => {
     if (mood) {
-      const cacheKey = `${mood}-${category}-${subCategory || "all"}`;
-      // Use cache if available; only hit the API when truly needed
-      const timer = setTimeout(() => handleFetchRecommendations(!recCache[cacheKey]), 50);
-      return () => clearTimeout(timer);
+      handleFetchRecommendations(false);
     }
-  }, [mood, category, subCategory]);
+  }, [mood, customVibe, category, subCategory]);
+
+  // Background prefetch other non-location categories for the active mood so tab switches are instant
+  useEffect(() => {
+    if (!mood) return;
+    const prefetchCategories = ["movies", "music", "books", "games"].filter((c) => c !== category);
+    let cancelled = false;
+
+    const timer = setTimeout(async () => {
+      for (const cat of prefetchCategories) {
+        if (cancelled) break;
+        const key = `${mood}-${cat}-all`;
+        if (recCache[key]) continue;
+        try {
+          const prefs = user
+            ? [...(user.preferences?.genres || []), ...(user.preferences?.dietary || []), ...(user.preferences?.interests || [])]
+            : [];
+          const res = await fetch("/api/recommendations", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+            body: JSON.stringify({
+              mood,
+              category: cat,
+              subCategory: null,
+              preferences: prefs,
+              history: Array.from(likedIds).slice(-50),
+              userHour: new Date().getHours(),
+              refresh: false,
+            }),
+          });
+          if (!res.ok || cancelled) continue;
+          const data = await res.json();
+          const recs = (data.recommendations || []).map((r: Recommendation) => ({
+            ...r,
+            title: r.title || "Recommendation",
+            details: r.details || {},
+          }));
+          if (!cancelled && recs.length > 0) {
+            setRecCache((prev) => (prev[key] ? prev : { ...prev, [key]: recs }));
+          }
+        } catch {}
+      }
+    }, 400);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [mood]);
 
   // Chat
 
@@ -319,9 +457,9 @@ export default function App() {
           else if (item.details?.genre) toAdd = typeof item.details.genre === "string" ? item.details.genre.split(",").map((s: string) => s.trim()) : [];
           else if (item.details?.cuisine) toAdd = [item.details.cuisine as string];
           if (toAdd.length > 0) {
-            if (["movies", "movie", "music", "books", "book"].includes(item.category)) newPrefs.genres = [...new Set([...newPrefs.genres, ...toAdd])];
-            else if (["restaurants", "food", "restaurant"].includes(item.category)) newPrefs.dietary = [...new Set([...newPrefs.dietary, ...toAdd])];
-            else newPrefs.interests = [...new Set([...newPrefs.interests, ...toAdd])];
+            if (["movies", "movie", "music", "books", "book"].includes(item.category)) newPrefs.genres = [...new Set([...(newPrefs.genres || []), ...toAdd])];
+            else if (["restaurants", "food", "restaurant"].includes(item.category)) newPrefs.dietary = [...new Set([...(newPrefs.dietary || []), ...toAdd])];
+            else newPrefs.interests = [...new Set([...(newPrefs.interests || []), ...toAdd])];
           }
           const newActivities = [
             { id: `${Date.now()}${Math.random().toString(36).substr(2, 9)}`, type: "like", itemTitle: item.title, category: item.category, timestamp: new Date().toISOString(), rec: item },
@@ -359,24 +497,41 @@ export default function App() {
 
   // Auth
 
+  const ALLOWED_SIGNUP_DOMAINS = new Set([
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "yahoo.co.uk", "ymail.com",
+    "outlook.com", "hotmail.com", "live.com", "msn.com", "icloud.com", "me.com", "mac.com",
+    "proton.me", "protonmail.com", "aol.com", "zoho.com", "gmx.com", "mail.com", "yandex.com", "rediffmail.com",
+  ]);
+
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setEmailFormError(null);
     setAuthError(null);
-    if (!authForm.email.includes("@")) { setEmailFormError("Invalid Email"); return; }
+    const trimmedEmail = authForm.email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setEmailFormError("Please enter a valid email address");
+      return;
+    }
+    if (authMode === "signup") {
+      const domain = trimmedEmail.split("@")[1]?.toLowerCase();
+      if (!domain || !ALLOWED_SIGNUP_DOMAINS.has(domain)) {
+        setEmailFormError("Please sign up with Gmail, Yahoo, Outlook, iCloud, Proton, etc.");
+        return;
+      }
+    }
     setIsLoading(true);
     try {
       const endpoint = authMode === "login" ? "/api/auth/login" : "/api/auth/signup";
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
+        credentials: "include",
         body: JSON.stringify(authForm),
       });
       const data = await res.json();
       if (res.ok) {
         setUser(data.user);
-        requestLocation();
-        if (!data.user.location) setTimeout(() => setShowLocationModal(true), 1500);
+        refreshCsrfToken();
       } else {
         setAuthError(data.error || "Authentication failed");
       }
@@ -400,6 +555,9 @@ export default function App() {
       const popup = window.open(url, `${provider}_oauth`, `width=${w},height=${h},left=${left},top=${top}`);
       if (popup) {
         const check = setInterval(() => { if (popup.closed) { clearInterval(check); setIsLoading(false); } }, 500);
+      } else {
+        // Popup blocked — redirect in the current tab; callback redirects back after login
+        window.location.href = url;
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "";
@@ -409,49 +567,77 @@ export default function App() {
   };
 
   useEffect(() => {
-    const handler = (event: MessageEvent) => {
-      const isSame = event.origin === window.location.origin;
-      const isLocal = event.origin.includes("localhost") && window.location.origin.includes("localhost");
-      if (!isSame && !isLocal) return;
-      if (event.data?.type === "OAUTH_SUCCESS") {
-        setUser(event.data.user);
-        requestLocation();
-        if (!event.data.user.location) setTimeout(() => setShowLocationModal(true), 1500);
+    const processOAuthPayload = (data: any) => {
+      if (!data?.type) return;
+      if (data.type === "OAUTH_SUCCESS") {
+        setUser(data.user);
+        refreshCsrfToken();
         setIsLoading(false);
-      } else if (event.data?.type === "OAUTH_ERROR") {
-        setAuthError(event.data.error);
+      } else if (data.type === "OAUTH_ERROR") {
+        setAuthError(data.error);
         setIsLoading(false);
-      } else if (event.data?.type === "OAUTH_CANCELLED") {
+      } else if (data.type === "OAUTH_CANCELLED") {
         setAuthError(null);
         setIsLoading(false);
       }
     };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, []);
 
-  const handleLogout = () => {
+    const handler = (event: MessageEvent) => {
+      const isSame = event.origin === window.location.origin;
+      const isLocal = event.origin.includes("localhost") && window.location.origin.includes("localhost");
+      if (!isSame && !isLocal) return;
+      processOAuthPayload(event.data);
+    };
+
+    const storageHandler = (event: StorageEvent) => {
+      if (event.key === "electa_oauth_result" && event.newValue) {
+        try {
+          const parsed = JSON.parse(event.newValue);
+          if (parsed?.payload) processOAuthPayload(parsed.payload);
+        } catch {}
+      }
+    };
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel("electa_oauth");
+      bc.onmessage = (event) => processOAuthPayload(event.data);
+    } catch {}
+
+    window.addEventListener("message", handler);
+    window.addEventListener("storage", storageHandler);
+    return () => {
+      window.removeEventListener("message", handler);
+      window.removeEventListener("storage", storageHandler);
+      if (bc) bc.close();
+    };
+  }, [refreshCsrfToken]);
+
+  const handleLogout = async () => {
+    fetch("/api/auth/logout", { method: "POST", credentials: "include" }).catch(() => {});
     localStorage.removeItem("electa_user");
     localStorage.removeItem("electa_has_entered");
     setUser(null);
     setHasEntered(false);
     setMood(null);
+    setCustomVibe("");
     setRecommendations([]);
+    await refreshCsrfToken();
   };
 
   const handleUpdateProfile = async (bio: string, photo: string, prefs: UserProfile["preferences"]) => {
     if (!user) return;
-    try {
-      const res = await fetch("/api/user/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-csrf-token": csrfToken },
-        credentials: "include",
-        body: JSON.stringify({ email: user.email, bio, profile_photo: photo, preferences: prefs, bookmarks: user.bookmarks, activities: user.activities || [] }),
-      });
-      const data = await res.json();
-      if (res.ok) setUser(data.user);
-    } catch (err) {
-      console.error("Failed to update profile", err);
+    const data = await postUserUpdate({
+      email: user.email,
+      bio,
+      profile_photo: photo,
+      preferences: prefs,
+      bookmarks: user.bookmarks,
+      activities: user.activities || [],
+    });
+    if (data?.user) {
+      setUser(data.user);
+      showToast("Profile updated", "info");
     }
   };
 
@@ -470,13 +656,15 @@ export default function App() {
   // Render: Landing Page
   if (!hasEntered) {
     return (
-      <LandingPage
-        onEnter={(mode) => {
-          setAuthMode(mode);
-          localStorage.setItem("electa_has_entered", "true");
-          setHasEntered(true);
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#05030A]" />}>
+        <LandingPage
+          onEnter={(mode) => {
+            setAuthMode(mode);
+            localStorage.setItem("electa_has_entered", "true");
+            setHasEntered(true);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -484,22 +672,24 @@ export default function App() {
 
   if (!user) {
     return (
-      <AuthPage
-        authMode={authMode}
-        setAuthMode={setAuthMode}
-        authForm={authForm}
-        setAuthForm={setAuthForm}
-        authError={authError}
-        emailFormError={emailFormError}
-        setEmailFormError={setEmailFormError}
-        isLoading={isLoading}
-        handleAuth={handleAuth}
-        handleOAuthSignIn={handleOAuthSignIn}
-        onBackToLanding={() => {
-          localStorage.removeItem("electa_has_entered");
-          setHasEntered(false);
-        }}
-      />
+      <Suspense fallback={<div className="min-h-screen bg-[#F8F9FA] dark:bg-zinc-950" />}>
+        <AuthPage
+          authMode={authMode}
+          setAuthMode={setAuthMode}
+          authForm={authForm}
+          setAuthForm={setAuthForm}
+          authError={authError}
+          emailFormError={emailFormError}
+          setEmailFormError={setEmailFormError}
+          isLoading={isLoading}
+          handleAuth={handleAuth}
+          handleOAuthSignIn={handleOAuthSignIn}
+          onBackToLanding={() => {
+            localStorage.removeItem("electa_has_entered");
+            setHasEntered(false);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -536,6 +726,11 @@ export default function App() {
         <MoodSection
           mood={mood}
           onMoodSelect={setMood}
+          customVibe={customVibe}
+          onCustomVibeApply={(vibe) => {
+            setCustomVibe(vibe);
+            if (!mood && vibe) setMood("relaxed");
+          }}
           isLoading={isLoading}
           apiContext={apiContext}
           onRefresh={() => handleFetchRecommendations(true)}
@@ -579,37 +774,60 @@ export default function App() {
       </footer>
 
       {/* Modals */}
-      <DetailModal selectedRec={selectedRec} onClose={() => setSelectedRec(null)} />
+      <Suspense fallback={null}>
+        {selectedRec && (
+          <DetailModal selectedRec={selectedRec} onClose={() => setSelectedRec(null)} />
+        )}
 
-      <ProfileModal
-        user={user}
-        isOpen={isProfileOpen}
-        onClose={() => setIsProfileOpen(false)}
-        onSaveProfile={handleUpdateProfile}
-        onRecClick={setSelectedRec}
-        onAsk={handleAsk}
-        onRemoveBookmark={handleRemoveBookmark}
-        onRemoveActivity={handleRemoveActivity}
-        onLogout={handleLogout}
-      />
+        {isProfileOpen && (
+          <ProfileModal
+            user={user}
+            isOpen={isProfileOpen}
+            onClose={() => setIsProfileOpen(false)}
+            onSaveProfile={handleUpdateProfile}
+            onRecClick={setSelectedRec}
+            onAsk={handleAsk}
+            onRemoveBookmark={handleRemoveBookmark}
+            onRemoveActivity={handleRemoveActivity}
+            onLogout={handleLogout}
+          />
+        )}
 
-      <LocationModal
-        isOpen={showLocationModal}
-        onClose={() => setShowLocationModal(false)}
-        onSaveLocation={handleSetLocation}
-        onRequestLocation={requestLocation}
-      />
+        {showLocationModal && (
+          <LocationModal
+            isOpen={showLocationModal}
+            onClose={() => setShowLocationModal(false)}
+            onSaveLocation={handleSetLocation}
+            onRequestLocation={requestLocation}
+          />
+        )}
 
-      <ChatModal
-        isOpen={isChatOpen}
-        onClose={() => setIsChatOpen(false)}
-        chatTarget={chatTarget}
-        chatMessages={chatMessages}
-        chatInput={chatInput}
-        setChatInput={setChatInput}
-        isChatLoading={isChatLoading}
-        onSendMessage={handleSendMessage}
-      />
+        {isChatOpen && (
+          <ChatModal
+            isOpen={isChatOpen}
+            onClose={() => setIsChatOpen(false)}
+            chatTarget={chatTarget}
+            chatMessages={chatMessages}
+            chatInput={chatInput}
+            setChatInput={setChatInput}
+            isChatLoading={isChatLoading}
+            onSendMessage={handleSendMessage}
+          />
+        )}
+      </Suspense>
+
+      {toast && (
+        <div
+          role="status"
+          className={`fixed bottom-5 right-5 z-50 px-4 py-2.5 rounded-2xl text-xs font-bold shadow-xl backdrop-blur-xl border transition-all ${
+            toast.type === "error"
+              ? "bg-rose-500/90 text-white border-rose-400/50"
+              : "bg-zinc-900/90 dark:bg-white/90 text-white dark:text-zinc-900 border-white/10"
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
     </div>
   );
 }
