@@ -30,55 +30,55 @@ const AppHeader = ({
   onLogoClick,
 }: AppHeaderProps) => {
   return (
-    <header className="sticky top-0 z-30 px-4 md:px-8 py-3 bg-[#FAFAFC]/60 dark:bg-[#030206]/75 backdrop-blur-xl border-b border-zinc-200/40 dark:border-white/5 transition-all">
+    <header className="sticky top-0 z-30 px-4 md:px-8 py-3 bg-[#060608]/75 backdrop-blur-xl border-b border-white/[0.05] transition-all">
       <motion.div
-        initial={{ opacity: 0, y: -8 }}
+        initial={{ opacity: 0, y: -6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
-        className="max-w-7xl mx-auto flex items-center justify-between gap-4"
+        className="max-w-6xl mx-auto flex items-center justify-between gap-4"
       >
         <img
           src={logoIcon}
           alt="Electa Logo"
-          className="h-20 md:h-24 w-auto drop-shadow-sm hover:scale-105 transition-transform cursor-pointer origin-left"
+          className="h-20 md:h-24 w-auto opacity-95 hover:opacity-100 transition-opacity cursor-pointer origin-left"
           onClick={onLogoClick}
         />
 
-        <div className="flex items-center gap-2.5 md:gap-3">
-          <div className="flex items-center bg-white/60 dark:bg-zinc-900/60 backdrop-blur-md border border-zinc-200/60 dark:border-zinc-800/80 rounded-full p-1 shadow-sm">
+        <div className="flex items-center gap-2">
+          <div className="flex items-center bg-white/[0.03] border border-white/[0.07] rounded-full px-1 py-0.5">
             <button
               onClick={onLocationClick}
-              className="flex items-center gap-1.5 text-xs font-semibold text-zinc-700 dark:text-zinc-200 px-3 py-1.5 rounded-full hover:bg-zinc-100/80 dark:hover:bg-zinc-800/80 transition-colors"
-              title="Click to set location manually"
+              className="flex items-center gap-1.5 text-xs font-normal text-zinc-300 px-2.5 py-1.5 rounded-full hover:text-white transition-colors"
+              title="Set location"
             >
               {isLocating ? (
-                <Loader2 size={13} className="animate-spin text-rose-500" />
+                <Loader2 size={12} className="animate-spin text-rose-300" />
               ) : (
                 <MapPin
-                  size={13}
+                  size={12}
                   className={cn(
                     location && !location.includes("unavailable")
-                      ? "text-rose-500"
-                      : "text-zinc-400 dark:text-zinc-500",
+                      ? "text-rose-300/90"
+                      : "text-zinc-500",
                   )}
                 />
               )}
-              <span className="truncate max-w-[90px] md:max-w-[150px]">
-                {isLocating ? "Locating..." : location || "Set Location"}
+              <span className="truncate max-w-[90px] md:max-w-[140px]">
+                {isLocating ? "Locating..." : location || "Location"}
               </span>
             </button>
             <button
               onClick={onRefreshLocation}
-              className="p-1.5 text-zinc-400 dark:text-zinc-500 hover:text-rose-500 dark:hover:text-rose-400 rounded-full transition-colors"
-              title="Refresh automatic location"
+              className="p-1.5 text-zinc-500 hover:text-zinc-200 rounded-full transition-colors"
+              title="Detect location"
             >
-              <Zap size={13} className={cn(isLocating && "animate-pulse text-amber-500")} />
+              <Zap size={12} className={cn(isLocating && "animate-pulse text-amber-300")} />
             </button>
           </div>
 
           <button
             onClick={onProfileOpen}
-            className="w-10 h-10 rounded-full bg-white/70 dark:bg-zinc-900/70 backdrop-blur-md border border-zinc-200/60 dark:border-zinc-800/80 flex items-center justify-center text-zinc-700 dark:text-zinc-300 font-bold shadow-sm hover:ring-2 hover:ring-rose-500/30 transition-all overflow-hidden"
+            className="w-9 h-9 rounded-full bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-xs font-medium text-zinc-300 hover:border-white/20 transition-all overflow-hidden"
             title="Profile & Saved"
           >
             {user?.profile_photo ? (
@@ -95,10 +95,10 @@ const AppHeader = ({
 
           <button
             onClick={onLogout}
-            className="w-10 h-10 rounded-full flex items-center justify-center text-zinc-500 dark:text-zinc-400 bg-white/60 dark:bg-zinc-900/60 backdrop-blur-md border border-zinc-200/60 dark:border-zinc-800/80 hover:text-rose-500 dark:hover:text-rose-400 transition-colors shadow-sm"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-zinc-500 bg-white/[0.03] border border-white/[0.07] hover:text-rose-300 hover:border-white/15 transition-colors"
             title="Logout"
           >
-            <LogOut size={16} />
+            <LogOut size={14} />
           </button>
         </div>
       </motion.div>

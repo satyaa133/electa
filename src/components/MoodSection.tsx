@@ -27,37 +27,37 @@ const MoodSection = ({
   const [vibeInput, setVibeInput] = useState(customVibe);
   return (
     <motion.section
-      initial={{ opacity: 0, y: 12 }}
+      initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
       className="mb-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-        <h2 className="text-2xl md:text-3xl font-bold text-zinc-900 dark:text-white tracking-tight">
+        <h2 className="text-xl md:text-2xl font-normal text-zinc-100 tracking-tight">
           What's your vibe?
         </h2>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           {apiContext && (
-            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/50 dark:bg-zinc-900/50 border border-zinc-200/60 dark:border-zinc-800/60 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-              {apiContext.weather} • {apiContext.timeOfDay}
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.03] border border-white/[0.06] text-[11px] font-normal text-zinc-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80" />
+              {apiContext.weather} · {apiContext.timeOfDay}
             </span>
           )}
           <button
             onClick={onRefresh}
             disabled={isLoading || !mood}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold text-zinc-600 dark:text-zinc-300 bg-white/60 dark:bg-zinc-900/60 hover:bg-white dark:hover:bg-zinc-800 disabled:opacity-40 transition-all border border-zinc-200/70 dark:border-zinc-800/80 shadow-sm"
+            className="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-normal text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.06] disabled:opacity-35 transition-all border border-white/[0.07]"
             title="Get fresh recommendations"
           >
-            <RotateCcw size={13} className={cn(isLoading && "animate-spin")} />
+            <RotateCcw size={12} className={cn(isLoading && "animate-spin")} />
             Refresh
           </button>
         </div>
       </div>
 
-      <div className="bg-white/45 dark:bg-zinc-900/45 backdrop-blur-xl border border-white/40 dark:border-zinc-800/60 rounded-3xl p-4 md:p-5 shadow-sm space-y-4">
-        <div className="flex flex-wrap items-center gap-2.5">
+      <div className="bg-white/[0.025] backdrop-blur-xl border border-white/[0.06] rounded-2xl p-4 space-y-3.5">
+        <div className="flex flex-wrap items-center gap-2">
           {MOODS.map((m) => (
             <MoodButton
               key={m.id}
@@ -73,20 +73,20 @@ const MoodSection = ({
             e.preventDefault();
             onCustomVibeApply(vibeInput.trim());
           }}
-          className="flex items-center gap-2 pt-2 border-t border-zinc-200/50 dark:border-zinc-800/60"
+          className="flex items-center gap-2 pt-3 border-t border-white/[0.05]"
         >
           <div className="relative flex-1">
             <Sparkles
-              size={14}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-rose-500/80"
+              size={13}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-rose-300/70"
             />
             <input
               type="text"
               value={vibeInput}
               onChange={(e) => setVibeInput(e.target.value)}
               maxLength={80}
-              placeholder="Refine with a custom vibe (e.g., 90s sci-fi, cozy cafe, upbeat workout)..."
-              className="w-full pl-9 pr-8 py-2 text-xs md:text-sm bg-white/60 dark:bg-zinc-800/50 border border-zinc-200/60 dark:border-zinc-700/50 rounded-full text-zinc-900 dark:text-white placeholder:text-zinc-400 dark:placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-rose-500/20 transition-all"
+              placeholder="Refine with a custom vibe (e.g., 90s sci-fi, cozy cafe, upbeat)..."
+              className="w-full pl-9 pr-8 py-2 text-xs md:text-sm font-normal bg-white/[0.03] border border-white/[0.07] rounded-full text-zinc-200 placeholder:text-zinc-500 focus:outline-none focus:border-rose-300/40 transition-colors"
             />
             {(vibeInput || customVibe) && (
               <button
@@ -96,16 +96,16 @@ const MoodSection = ({
                   onCustomVibeApply("");
                 }}
                 aria-label="Clear custom vibe"
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-200"
               >
-                <X size={14} />
+                <X size={13} />
               </button>
             )}
           </div>
           <button
             type="submit"
             disabled={isLoading || (!vibeInput.trim() && !customVibe)}
-            className="px-4 py-2 rounded-full text-xs font-semibold bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 disabled:opacity-40 transition-all shrink-0"
+            className="px-4 py-2 rounded-full text-xs font-normal bg-white/[0.08] text-zinc-200 border border-white/[0.1] hover:bg-white/[0.14] disabled:opacity-35 transition-all shrink-0"
           >
             Apply
           </button>

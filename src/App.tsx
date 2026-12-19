@@ -701,7 +701,7 @@ export default function App() {
   // Render: Main App
 
   return (
-    <div className="min-h-screen bg-[#FAFAFC] dark:bg-[#030206] text-zinc-900 dark:text-white font-sans overflow-x-hidden relative">
+    <div className="min-h-screen bg-[#060608] text-zinc-100 font-sans overflow-x-hidden relative">
       <AppBackground />
 
       <AppHeader
@@ -725,8 +725,8 @@ export default function App() {
       <motion.main
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.6, ease: "easeOut" }}
-        className="max-w-7xl mx-auto px-4 md:px-6 pt-2 pb-8 md:pt-4 md:pb-12"
+        transition={{ duration: 0.45, ease: "easeOut" }}
+        className="max-w-6xl mx-auto px-4 md:px-8 pt-6 pb-12"
       >
         <MoodSection
           mood={mood}
@@ -763,7 +763,7 @@ export default function App() {
         />
       </motion.main>
 
-      <footer className="max-w-7xl mx-auto px-6 py-12 border-t border-zinc-100 dark:border-zinc-800 flex flex-col md:flex-row items-center justify-between gap-8 text-zinc-400 text-xs font-medium uppercase tracking-widest">
+      <footer className="max-w-6xl mx-auto px-4 md:px-8 py-8 border-t border-white/[0.05] flex flex-col md:flex-row items-center justify-between gap-4 text-zinc-500 text-xs font-normal tracking-wide">
         <div className="flex items-center gap-6">
           <span>© 2026 Electa</span>
           <span className="w-1 h-1 rounded-full bg-zinc-200 dark:bg-zinc-700" />

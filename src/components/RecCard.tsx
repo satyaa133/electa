@@ -26,93 +26,93 @@ const RecCard = ({
   return (
     <motion.div
       layout
-      initial={{ opacity: 0, scale: 0.95 }}
-      animate={{ opacity: 1, scale: 1 }}
-      whileHover={{ y: -4 }}
-      className="group relative bg-white/50 dark:bg-zinc-900/50 backdrop-blur-xl rounded-[32px] border border-white/30 dark:border-zinc-800/60 shadow-lg shadow-zinc-200/40 dark:shadow-black/40 hover:shadow-2xl hover:shadow-rose-500/10 hover:border-rose-500/20 transition-all duration-300 cursor-pointer overflow-hidden flex flex-col h-full"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      whileHover={{ y: -2 }}
+      className="group relative bg-white/[0.025] hover:bg-white/[0.045] backdrop-blur-xl rounded-2xl border border-white/[0.06] hover:border-white/[0.13] transition-all duration-300 cursor-pointer overflow-hidden flex flex-col h-full"
       onClick={onClick}
     >
-      <div className="p-6 flex-1 flex flex-col">
+      <div className="p-5 flex-1 flex flex-col">
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-2 min-w-0">
-            <span className="px-3 py-1 bg-zinc-100/90 dark:bg-zinc-800/90 rounded-full text-[10px] font-bold uppercase tracking-widest text-zinc-900 dark:text-white border border-zinc-200/80 dark:border-zinc-700/80 shrink-0">
+            <span className="text-[11px] font-normal uppercase tracking-wider text-zinc-500 shrink-0">
               {rec.category}
             </span>
             {rec.details?.year && (
-              <span className="text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 truncate">
-                {rec.details.year}
+              <span className="text-[11px] font-normal text-zinc-600 truncate">
+                · {rec.details.year}
               </span>
             )}
           </div>
           {rec.details?.rating && (
-            <div className="flex items-center gap-1 text-amber-500 font-bold text-xs shrink-0 bg-amber-500/10 px-2 py-0.5 rounded-full">
-              <Star size={12} fill="currentColor" /> {rec.details.rating}
+            <div className="flex items-center gap-1 text-amber-300/80 font-normal text-xs shrink-0">
+              <Star size={11} fill="currentColor" /> {rec.details.rating}
             </div>
           )}
         </div>
-        <h3 className="text-xl font-bold text-zinc-900 dark:text-white mb-2 line-clamp-1">
+        <h3 className="text-lg font-medium text-zinc-100 mb-1.5 line-clamp-1 tracking-tight">
           {rec.title}
         </h3>
-        <p className="text-zinc-500 dark:text-zinc-400 text-sm line-clamp-2 mb-4">
+        <p className="text-zinc-400 text-sm font-normal line-clamp-2 mb-4 leading-relaxed">
           {rec.description || "No description available."}
         </p>
-        <div className="border-l-2 border-rose-400/70 pl-3 py-0.5 mb-5">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed line-clamp-2">
+        <div className="border-l border-rose-300/35 pl-3 py-0.5 mb-5">
+          <p className="text-xs font-normal text-zinc-400/90 leading-relaxed line-clamp-2">
             {rec.reason || "Selected for your current vibe."}
           </p>
         </div>
 
         <div
-          className="flex items-center justify-between mt-auto pt-2"
+          className="flex items-center justify-between mt-auto pt-3 border-t border-white/[0.05]"
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
             <motion.button
-              whileTap={{ scale: 0.9 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => onFeedback(rec.id, "like")}
               className={cn(
-                "p-2 rounded-full transition-colors",
+                "p-1.5 rounded-full transition-colors",
                 isLiked
-                  ? "bg-rose-50 dark:bg-rose-900/30 text-rose-500"
-                  : "hover:bg-rose-50 dark:hover:bg-rose-900/30 hover:text-rose-500 text-zinc-400 dark:text-zinc-500",
+                  ? "text-rose-400 bg-rose-400/10"
+                  : "text-zinc-500 hover:text-rose-300 hover:bg-white/[0.04]",
               )}
             >
-              <Heart size={20} fill={isLiked ? "currentColor" : "none"} />
+              <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
             </motion.button>
             <motion.button
-              whileTap={{ scale: 0.9 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => onFeedback(rec.id, "dislike")}
               className={cn(
-                "p-2 rounded-full transition-colors",
+                "p-1.5 rounded-full transition-colors",
                 isDisliked
-                  ? "bg-zinc-100 dark:bg-zinc-600 text-zinc-900 dark:text-white"
-                  : "hover:bg-zinc-100 dark:hover:bg-zinc-600 hover:text-zinc-900 dark:hover:text-white text-zinc-400 dark:text-zinc-500",
+                  ? "text-zinc-200 bg-white/[0.08]"
+                  : "text-zinc-500 hover:text-zinc-300 hover:bg-white/[0.04]",
               )}
             >
               <ThumbsDown
-                size={20}
+                size={16}
                 fill={isDisliked ? "currentColor" : "none"}
               />
             </motion.button>
             <motion.button
-              whileTap={{ scale: 0.9 }}
+              whileTap={{ scale: 0.92 }}
               onClick={() => onAsk(rec)}
-              className="flex items-center gap-2 px-3 py-2 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 rounded-xl text-[10px] font-bold uppercase tracking-widest hover:bg-rose-100 dark:hover:bg-rose-900/40 transition-all border border-rose-100/50 dark:border-rose-800/50 ml-2"
+              className="flex items-center gap-1.5 px-2.5 py-1 text-zinc-400 hover:text-rose-200 rounded-full text-[11px] font-normal hover:bg-white/[0.05] transition-all ml-1"
             >
-              <MessageSquare size={14} /> Ask AI
+              <MessageSquare size={12} /> Ask
             </motion.button>
           </div>
           <motion.button
-            whileTap={{ scale: 0.9 }}
+            whileTap={{ scale: 0.92 }}
             onClick={() => onFeedback(rec.id, "save")}
             className={cn(
-              "p-2 rounded-full transition-colors",
+              "p-1.5 rounded-full transition-colors",
               isSaved
-                ? "bg-blue-50 dark:bg-blue-900/30 text-blue-500"
-                : "hover:bg-blue-50 dark:hover:bg-blue-900/30 hover:text-blue-500 text-zinc-400 dark:text-zinc-500",
+                ? "text-blue-300 bg-blue-400/10"
+                : "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.04]",
             )}
           >
-            <Bookmark size={20} fill={isSaved ? "currentColor" : "none"} />
+            <Bookmark size={16} fill={isSaved ? "currentColor" : "none"} />
           </motion.button>
         </div>
       </div>

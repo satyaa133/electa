@@ -48,24 +48,24 @@ const RecommendationsGrid = ({
             <div className="flex justify-center">
               <LoadingText />
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
               {Array.from({ length: 6 }).map((_, idx) => (
                 <div
                   key={idx}
-                  className="h-72 rounded-[32px] bg-white/40 dark:bg-zinc-900/40 backdrop-blur-md border border-white/20 dark:border-zinc-800/50 p-6 flex flex-col justify-between animate-pulse"
+                  className="h-60 rounded-2xl bg-white/[0.02] border border-white/[0.05] p-5 flex flex-col justify-between animate-pulse"
                 >
                   <div>
                     <div className="flex items-center justify-between mb-4">
-                      <div className="h-5 w-20 rounded-full bg-zinc-200/70 dark:bg-zinc-800" />
-                      <div className="h-4 w-10 rounded-full bg-zinc-200/70 dark:bg-zinc-800" />
+                      <div className="h-3.5 w-16 rounded-full bg-white/[0.06]" />
+                      <div className="h-3.5 w-8 rounded-full bg-white/[0.06]" />
                     </div>
-                    <div className="h-6 w-3/4 rounded-xl bg-zinc-200/80 dark:bg-zinc-800 mb-3" />
+                    <div className="h-5 w-3/4 rounded-lg bg-white/[0.07] mb-3" />
                     <div className="space-y-2">
-                      <div className="h-3.5 w-full rounded-lg bg-zinc-200/60 dark:bg-zinc-800/80" />
-                      <div className="h-3.5 w-5/6 rounded-lg bg-zinc-200/60 dark:bg-zinc-800/80" />
+                      <div className="h-3 w-full rounded bg-white/[0.04]" />
+                      <div className="h-3 w-5/6 rounded bg-white/[0.04]" />
                     </div>
                   </div>
-                  <div className="h-16 w-full rounded-2xl bg-zinc-200/50 dark:bg-zinc-800/60" />
+                  <div className="h-8 w-full rounded-lg bg-white/[0.03]" />
                 </div>
               ))}
             </div>
@@ -128,7 +128,7 @@ const RecommendationsGrid = ({
               key="results"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8"
+              className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
             >
               {recommendations.map((rec) => (
                 <RecCard
@@ -157,15 +157,14 @@ const RecommendationsGrid = ({
             animate={{ opacity: 1 }}
             className="flex flex-col items-center justify-center py-20 text-center"
           >
-            <div className="w-20 h-20 bg-white/40 dark:bg-zinc-800/40 backdrop-blur-md rounded-full flex items-center justify-center text-zinc-400 dark:text-zinc-500 mb-6 border border-white/20 dark:border-zinc-700/30">
-              <Search size={40} />
+            <div className="w-14 h-14 bg-white/[0.03] rounded-full flex items-center justify-center text-zinc-500 mb-5 border border-white/[0.06]">
+              <Search size={24} />
             </div>
-            <h3 className="text-xl font-bold text-zinc-500 dark:text-zinc-400">
-              Select a mood to start
+            <h3 className="text-lg font-normal text-zinc-300">
+              Select a mood to begin
             </h3>
-            <p className="text-zinc-400 dark:text-zinc-500 text-sm max-w-xs mx-auto mt-2">
-              Your recommendations will be generated in real-time based on your
-              current emotional state and location.
+            <p className="text-zinc-500 text-sm font-normal max-w-xs mx-auto mt-1.5">
+              Curated recommendations tailored to your mood and context.
             </p>
           </motion.div>
         )}
