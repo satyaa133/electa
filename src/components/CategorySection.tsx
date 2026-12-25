@@ -49,7 +49,8 @@ const CategorySection = ({
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="mt-3 flex flex-wrap items-center gap-1.5"
+            transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+            className="mt-3 flex flex-wrap items-center gap-1.5 overflow-hidden"
           >
             {(category === "movies"
               ? MOVIE_SUBCATEGORIES

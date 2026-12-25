@@ -128,12 +128,14 @@ const RecommendationsGrid = ({
               key="results"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
+              transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
               className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
             >
-              {recommendations.map((rec) => (
+              {recommendations.map((rec, index) => (
                 <RecCard
                   key={rec.id}
                   rec={rec}
+                  index={index}
                   onClick={() => onRecClick(rec)}
                   onFeedback={onFeedback}
                   onAsk={onAsk}

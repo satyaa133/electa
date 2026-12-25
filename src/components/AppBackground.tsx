@@ -10,14 +10,14 @@ const AppBackground = React.memo(() => (
     <motion.div
       animate={{ scale: [1, 1.08, 1], opacity: [0.35, 0.5, 0.35] }}
       transition={{ duration: 14, repeat: Infinity, ease: "easeInOut" }}
-      className="absolute -top-[18%] -left-[10%] w-[55%] h-[55%] rounded-full bg-rose-400/15 dark:bg-rose-950/35 blur-[130px]"
+      className="absolute -top-[18%] -left-[10%] w-[55%] h-[55%] rounded-full bg-rose-400/15 dark:bg-rose-950/35 blur-[130px] will-change-transform"
     />
 
     {/* Deep violet ambient glow */}
     <motion.div
       animate={{ scale: [1, 1.1, 1], opacity: [0.3, 0.45, 0.3] }}
       transition={{ duration: 18, repeat: Infinity, ease: "easeInOut" }}
-      className="absolute -top-[10%] -right-[12%] w-[50%] h-[50%] rounded-full bg-purple-400/12 dark:bg-purple-950/35 blur-[140px]"
+      className="absolute -top-[10%] -right-[12%] w-[50%] h-[50%] rounded-full bg-purple-400/12 dark:bg-purple-950/35 blur-[140px] will-change-transform"
     />
 
     {/* Subtle bottom shadow glow */}

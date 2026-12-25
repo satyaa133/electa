@@ -11,6 +11,7 @@ interface RecCardProps {
   isLiked?: boolean;
   isDisliked?: boolean;
   isSaved?: boolean;
+  index?: number;
   key?: string;
 }
 
@@ -22,14 +23,19 @@ const RecCard = ({
   isLiked = false,
   isDisliked = false,
   isSaved = false,
+  index = 0,
 }: RecCardProps) => {
   return (
     <motion.div
-      layout
-      initial={{ opacity: 0, y: 8 }}
+      initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      whileHover={{ y: -2 }}
-      className="group relative bg-white/[0.025] hover:bg-white/[0.045] backdrop-blur-xl rounded-2xl border border-white/[0.06] hover:border-white/[0.13] transition-all duration-300 cursor-pointer overflow-hidden flex flex-col h-full"
+      transition={{
+        duration: 0.45,
+        delay: Math.min(index * 0.045, 0.25),
+        ease: [0.16, 1, 0.3, 1],
+      }}
+      whileHover={{ y: -3, transition: { duration: 0.22, ease: [0.16, 1, 0.3, 1] } }}
+      className="group relative bg-white/[0.025] hover:bg-white/[0.045] backdrop-blur-xl rounded-2xl border border-white/[0.06] hover:border-white/[0.13] transition-colors duration-300 cursor-pointer overflow-hidden flex flex-col h-full will-change-transform"
       onClick={onClick}
     >
       <div className="p-5 flex-1 flex flex-col">
